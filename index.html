@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#DDE8FD">
+  <title>豚豚互助</title>
+<link rel="icon" type="image/png" href="assets/img/tt-avatar.png">
+  <link rel="stylesheet" href="src/styles/tt.css?v=1">
+  <link rel="stylesheet" href="src/styles/app.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/a2a.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/privacy.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/escrow.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/credit.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/matchlab.css?v=1">
+  <link rel="stylesheet" href="src/styles/pages/persona.css?v=1">
+</head>
+<body>
+  <div class="stage">
+    <aside class="intro" aria-label="作品说明">
+      <div class="intro__logo"><img src="assets/img/tt-chat.png" alt="">豚豚互助</div>
+      <p>每个同学都有自己的豚豚。一句话说出需求，豚豚去找其他同学的豚豚商量；花钱、见面、透露位置都先问主人。</p>
+      <span class="badge badge--soft">虚拟积分沙盒 · 无真实资金</span>
+      <ul>
+        <li>#11 一句话 → 任务卡 → A2A 协商 → 完成互评</li>
+        <li>#12 授权设置 · 套话测试 · 防骚扰</li>
+        <li>#13 冻结 · 放款 · 超时退回 · 争议</li>
+        <li>#14 互评 · 信用分 · 刷分识别</li>
+        <li>#15 匹配排序 · 每轮最多 3 人</li>
+        <li>#16 豚豚性格 · 豚豚日记 · 分享图</li>
+      </ul>
+      <p style="font-size:12.5px">所有同学、楼栋、号码、课表均为虚构示例数据。<br><a href="guide.html"><b>打开演示导航（#11–#16 依次演示）→</b></a><br><a href="demo.html">打开三豚豚同时在线演示台 →</a></p>
+    </aside>
+
+    <div class="app scr has-tag" id="app">
+      <div class="scr__tag" id="sandboxTag"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.1 7.5 9.5 4.3-1.4 7.5-4.9 7.5-9.5V6z"/><path d="m8.8 12 2.3 2.3 4.3-4.6"/></svg>虚拟积分 · 沙盒</div>
+      <header class="nav">
+        <button class="nav__back" id="navBack" hidden aria-label="返回"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5.5 8.5 12l6.5 6.5"/></svg></button>
+        <h1 class="nav__title" id="navTitle">豚豚</h1>
+        <div class="capsule" role="group" aria-label="小程序菜单">
+          <button id="menuBtn" aria-label="更多菜单"><span class="dots"><b></b><b></b><b></b></span></button><i></i>
+          <button id="homeBtn" aria-label="回到校园首页"><span class="ring"><b></b></span></button>
+        </div>
+      </header>
+      <main class="body" id="main"><div class="view" id="view"></div></main>
+      <div class="actionbar" id="actions" hidden></div>
+      <nav class="tabbar" id="tabbar" aria-label="主导航"></nav>
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+      <div class="layer" id="layer"></div>
+    </div>
+  </div>
+
+  <script src="src/ui/icons.js?v=1"></script>
+  <script src="src/core/world.js?v=1"></script>
+  <script src="src/core/persona.js?v=1"></script>
+  <script src="src/core/privacy.js?v=1"></script>
+  <script src="src/core/credit.js?v=1"></script>
+  <script src="src/core/matching.js?v=1"></script>
+  <script src="src/core/diary.js?v=1"></script>
+  <script src="src/core/escrow.js?v=1"></script>
+  <script src="src/core/store.js?v=1"></script>
+  <script src="src/core/parse.js?v=1"></script>
+  <script src="src/core/a2a.js?v=1"></script>
+  <script src="src/ui/client.js?v=1"></script>
+  <script src="src/ui/shell.js?v=1"></script>
+  <script src="src/ui/pages/a2a.js?v=1"></script>
+  <script src="src/ui/pages/privacy.js?v=1"></script>
+  <script src="src/ui/pages/escrow.js?v=1"></script>
+  <script src="src/ui/pages/credit.js?v=1"></script>
+  <script src="src/ui/pages/matchlab.js?v=1"></script>
+  <script src="src/ui/pages/persona.js?v=1"></script>
+  <script src="src/ui/main.js?v=1"></script>
+</body>
+</html>

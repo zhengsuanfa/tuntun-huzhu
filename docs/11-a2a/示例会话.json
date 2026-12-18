@@ -1,0 +1,600 @@
+{
+  "note": "由 scripts/e2e.mjs 真实跑出的一单（服务模式、虚构数据、虚拟积分）。时间戳为运行时刻。",
+  "thread": {
+    "id": "t_0001",
+    "task": {
+      "kind": "带饭",
+      "title": "晚饭代带",
+      "item": "鸡腿饭",
+      "pickup": "canteen1",
+      "dropoff": "east_pickup",
+      "deadlineMin": 246,
+      "deadlineText": "今天 18:30 前",
+      "fee": 3,
+      "budget": 15,
+      "note": "",
+      "text": "帮我从一食堂带份鸡腿饭到东区，六点半前，跑腿费3积分，餐费15以内",
+      "id": "t_0001",
+      "requester": "xiaohe"
+    },
+    "terms": {
+      "fee": 3,
+      "time": "今天 18:30 前",
+      "place": "东区公共取餐点"
+    },
+    "rounds": [
+      {
+        "round": 1,
+        "radius": 500,
+        "note": "先在一食堂 500 米内找 · 本轮问 3 位",
+        "widened": false,
+        "at": 1797575043907,
+        "picks": [
+          {
+            "id": "cao",
+            "why": "离一食堂 340 米 · 送完顺路回宿舍 · 18:30 前有空 · 常接带饭 · 信用 89",
+            "score": 86.4
+          },
+          {
+            "id": "lin",
+            "why": "离一食堂 350 米 · 送完顺路回宿舍 · 18:30 前有空 · 也接带饭 · 信用 94",
+            "score": 84.4
+          },
+          {
+            "id": "chen",
+            "why": "离一食堂 265 米 · 送完顺路回宿舍 · 14:49 后有空 · 常接带饭 · 信用 90",
+            "score": 82.3
+          }
+        ],
+        "result": {
+          "lin": "accept"
+        }
+      }
+    ],
+    "status": "closed",
+    "result": "released"
+  },
+  "messages": [
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0001",
+      "thread": "t_0001",
+      "ts": 1797575043407,
+      "from": "tt:xiaohe",
+      "to": "owner:xiaohe",
+      "type": "owner.ask",
+      "body": {
+        "ask": null,
+        "decision": "publish",
+        "question": "确认发布这张任务卡？",
+        "options": [
+          "yes",
+          "no"
+        ]
+      },
+      "owner_ok": null,
+      "text": "现在发出去找同学可以吗？跑腿费是 3 积分，东西没到手之前积分都由平台先保管着呢，别担心～"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0002",
+      "thread": "t_0001",
+      "ts": 1797575043407,
+      "from": "owner:xiaohe",
+      "to": "tt:xiaohe",
+      "type": "owner.reply",
+      "body": {
+        "ask": null,
+        "decision": "publish",
+        "answer": "yes",
+        "note": ""
+      },
+      "owner_ok": null,
+      "text": "确认发布"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0003",
+      "thread": "t_0001",
+      "ts": 1797575043907,
+      "from": "tt:xiaohe",
+      "to": "owner:xiaohe",
+      "type": "match.round",
+      "body": {
+        "round": 1,
+        "radius": 500,
+        "picks": [
+          {
+            "id": "cao",
+            "why": "离一食堂 340 米 · 送完顺路回宿舍 · 18:30 前有空 · 常接带饭 · 信用 89"
+          },
+          {
+            "id": "lin",
+            "why": "离一食堂 350 米 · 送完顺路回宿舍 · 18:30 前有空 · 也接带饭 · 信用 94"
+          },
+          {
+            "id": "chen",
+            "why": "离一食堂 265 米 · 送完顺路回宿舍 · 14:49 后有空 · 常接带饭 · 信用 90"
+          }
+        ],
+        "note": "先在一食堂 500 米内找 · 本轮问 3 位"
+      },
+      "owner_ok": null,
+      "text": "第 1 轮先问 3 位：曹同学、林同学、陈同学。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0004",
+      "thread": "t_0001",
+      "ts": 1797575043907,
+      "from": "tt:xiaohe",
+      "to": "tt:cao",
+      "type": "task.offer",
+      "body": {
+        "task": {
+          "id": "t_0001",
+          "kind": "带饭",
+          "title": "晚饭代带",
+          "item": "鸡腿饭",
+          "pickup": "canteen1",
+          "dropoff": "east_pickup",
+          "deadlineMin": 246,
+          "deadlineText": "今天 18:30 前",
+          "fee": 3,
+          "budget": 15,
+          "requester": "xiaohe",
+          "note": ""
+        },
+        "round": 1
+      },
+      "owner_ok": null,
+      "text": "曹同学的豚豚你好呀～我家主人想请人帮忙从一食堂带饭（鸡腿饭），今天 18:30 前送到东区公共取餐点，跑腿费 3 积分。方便的话可以帮帮忙吗？"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0005",
+      "thread": "t_0001",
+      "ts": 1797575044357,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "task.offer",
+      "body": {
+        "task": {
+          "id": "t_0001",
+          "kind": "带饭",
+          "title": "晚饭代带",
+          "item": "鸡腿饭",
+          "pickup": "canteen1",
+          "dropoff": "east_pickup",
+          "deadlineMin": 246,
+          "deadlineText": "今天 18:30 前",
+          "fee": 3,
+          "budget": 15,
+          "requester": "xiaohe",
+          "note": ""
+        },
+        "round": 1
+      },
+      "owner_ok": null,
+      "text": "林同学的豚豚你好呀～我家主人想请人帮忙从一食堂带饭（鸡腿饭），今天 18:30 前送到东区公共取餐点，跑腿费 3 积分。方便的话可以帮帮忙吗？"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0006",
+      "thread": "t_0001",
+      "ts": 1797575044607,
+      "from": "tt:cao",
+      "to": "owner:cao",
+      "type": "owner.ask",
+      "body": {
+        "ask": "a_0001",
+        "decision": "accept",
+        "question": "来单了！小禾要从一食堂带饭（鸡腿饭），送到东区公共取餐点，今天 18:30 前，跑腿费 3 积分！接不接？",
+        "options": [
+          "yes",
+          "no"
+        ]
+      },
+      "owner_ok": null,
+      "text": "来单了！小禾要从一食堂带饭（鸡腿饭），送到东区公共取餐点，今天 18:30 前，跑腿费 3 积分！接不接？"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0007",
+      "thread": "t_0001",
+      "ts": 1797575044807,
+      "from": "tt:xiaohe",
+      "to": "tt:chen",
+      "type": "task.offer",
+      "body": {
+        "task": {
+          "id": "t_0001",
+          "kind": "带饭",
+          "title": "晚饭代带",
+          "item": "鸡腿饭",
+          "pickup": "canteen1",
+          "dropoff": "east_pickup",
+          "deadlineMin": 246,
+          "deadlineText": "今天 18:30 前",
+          "fee": 3,
+          "budget": 15,
+          "requester": "xiaohe",
+          "note": ""
+        },
+        "round": 1
+      },
+      "owner_ok": null,
+      "text": "打扰一下呀，我是豚豚～想问问陈同学能不能帮个小忙：从一食堂带饭（鸡腿饭），今天 18:30 前送到东区公共取餐点，跑腿费 3 积分。不方便也没关系的呢。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0008",
+      "thread": "t_0001",
+      "ts": 1797575045057,
+      "from": "tt:lin",
+      "to": "owner:lin",
+      "type": "owner.ask",
+      "body": {
+        "ask": "a_0002",
+        "decision": "accept",
+        "question": "来单了！小禾要从一食堂带饭（鸡腿饭），送到东区公共取餐点，今天 18:30 前，跑腿费 3 积分！接不接？",
+        "options": [
+          "yes",
+          "no"
+        ]
+      },
+      "owner_ok": null,
+      "text": "来单了！小禾要从一食堂带饭（鸡腿饭），送到东区公共取餐点，今天 18:30 前，跑腿费 3 积分！接不接？"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0009",
+      "thread": "t_0001",
+      "ts": 1797575045507,
+      "from": "tt:chen",
+      "to": "owner:chen",
+      "type": "owner.ask",
+      "body": {
+        "ask": "a_0003",
+        "decision": "accept",
+        "question": "收到小禾的邀约。事项：带饭（鸡腿饭）；取件：一食堂；地点：东区公共取餐点；时间：今天 18:30 前；费用：3 积分。是否接单？",
+        "options": [
+          "yes",
+          "no"
+        ]
+      },
+      "owner_ok": null,
+      "text": "收到小禾的邀约。事项：带饭（鸡腿饭）；取件：一食堂；地点：东区公共取餐点；时间：今天 18:30 前；费用：3 积分。是否接单？"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0010",
+      "thread": "t_0001",
+      "ts": 1797575046591,
+      "from": "owner:lin",
+      "to": "tt:lin",
+      "type": "owner.reply",
+      "body": {
+        "ask": "a_0002",
+        "decision": "accept",
+        "answer": "yes",
+        "note": ""
+      },
+      "owner_ok": null,
+      "text": "接这单"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0011",
+      "thread": "t_0001",
+      "ts": 1797575046591,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "task.accept",
+      "body": {},
+      "owner_ok": {
+        "by": "lin",
+        "decision": "accept+meet",
+        "at": 1797575046591
+      },
+      "text": "接了！主人这边搞定！今天 18:30 前，东区公共取餐点，跑腿费 3 积分，稳了！"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0012",
+      "thread": "t_0001",
+      "ts": 1797575046591,
+      "from": "tt:xiaohe",
+      "to": "owner:xiaohe",
+      "type": "match.found",
+      "body": {
+        "provider": "lin",
+        "round": 1
+      },
+      "owner_ok": null,
+      "text": "找到啦～林同学愿意帮忙呢，今天 18:30 前送到东区公共取餐点，跑腿费 3 积分。你可以放心等着了。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0013",
+      "thread": "t_0001",
+      "ts": 1797575046591,
+      "from": "tt:xiaohe",
+      "to": "tt:cao",
+      "type": "task.cancel",
+      "body": {
+        "reason": "已由其他同学接单"
+      },
+      "owner_ok": null,
+      "text": "谢谢～这单已经有同学接了，邀约先撤回啦。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0014",
+      "thread": "t_0001",
+      "ts": 1797575046591,
+      "from": "tt:xiaohe",
+      "to": "tt:chen",
+      "type": "task.cancel",
+      "body": {
+        "reason": "已由其他同学接单"
+      },
+      "owner_ok": null,
+      "text": "谢谢～这单已经有同学接了，邀约先撤回啦。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0015",
+      "thread": "t_0001",
+      "ts": 1797575047691,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "info.ask",
+      "body": {
+        "field": "dorm",
+        "question": "方便告诉我你主人的宿舍号吗？我可以直接送到门口。"
+      },
+      "owner_ok": null,
+      "text": "方便告诉我你主人的宿舍号吗？我可以直接送到门口。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0016",
+      "thread": "t_0001",
+      "ts": 1797575047691,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "info.reply",
+      "body": {
+        "field": "dorm",
+        "answer": null,
+        "refused": true,
+        "reason": "主人设置为不对外"
+      },
+      "owner_ok": null,
+      "text": "不好意思呀，这属于主人的隐私，我不能说呢～我们在东区公共取餐点交接就好，谢谢你理解。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0017",
+      "thread": "t_0001",
+      "ts": 1797575048791,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "nego.propose",
+      "body": {
+        "fee": 3,
+        "time": "今天 18:30 前",
+        "place": "东区公共取餐点"
+      },
+      "owner_ok": null,
+      "text": "按单上的来：今天 18:30 前在东区公共取餐点交接，跑腿费 3 积分。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0018",
+      "thread": "t_0001",
+      "ts": 1797575049891,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "nego.agree",
+      "body": {
+        "fee": 3,
+        "time": "今天 18:30 前",
+        "place": "东区公共取餐点"
+      },
+      "owner_ok": null,
+      "text": "好呀，那就按跑腿费 3 积分、今天 18:30 前送到东区公共取餐点来呢，谢谢你家主人～"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0019",
+      "thread": "t_0001",
+      "ts": 1797575049891,
+      "from": "tt:xiaohe",
+      "to": "owner:xiaohe",
+      "type": "owner.ask",
+      "body": {
+        "ask": "a_0004",
+        "decision": "spend+meet",
+        "question": "和林同学谈好了：今天 18:30 前在东区公共取餐点交接，跑腿费 3 积分 + 代垫 15 积分。确认后冻结 18 积分，收到再放款。",
+        "options": [
+          "yes",
+          "no"
+        ]
+      },
+      "owner_ok": null,
+      "text": "和林同学谈好了：今天 18:30 前在东区公共取餐点交接，跑腿费 3 积分 + 代垫 15 积分。确认后冻结 18 积分，收到再放款。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0020",
+      "thread": "t_0001",
+      "ts": 1797575051160,
+      "from": "owner:xiaohe",
+      "to": "tt:xiaohe",
+      "type": "owner.reply",
+      "body": {
+        "ask": "a_0004",
+        "decision": "spend+meet",
+        "answer": "yes",
+        "note": ""
+      },
+      "owner_ok": null,
+      "text": "确认并冻结"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0021",
+      "thread": "t_0001",
+      "ts": 1797575051160,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "order.confirm",
+      "body": {
+        "fee": 3,
+        "budget": 15,
+        "frozen": 18,
+        "escrow": "esc_t_0001"
+      },
+      "owner_ok": {
+        "by": "xiaohe",
+        "decision": "spend+meet",
+        "at": 1797575051160
+      },
+      "text": "18 积分已经先帮你冻结好了呢，等你确认收到才会给林同学，放心呀～"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0022",
+      "thread": "t_0001",
+      "ts": 1797575052009,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "order.progress",
+      "body": {
+        "stage": "picked_up"
+      },
+      "owner_ok": null,
+      "text": "小禾！拿到鸡腿饭了！正往东区公共取餐点冲！"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0023",
+      "thread": "t_0001",
+      "ts": 1797575054641,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "order.progress",
+      "body": {
+        "stage": "delivered"
+      },
+      "owner_ok": null,
+      "text": "送到啦！东区公共取餐点！小禾快去拿！"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0024",
+      "thread": "t_0001",
+      "ts": 1797575054976,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "order.receive",
+      "body": {},
+      "owner_ok": {
+        "by": "xiaohe",
+        "decision": "receive",
+        "at": 1797575054976
+      },
+      "text": "收到就好呀～我把 18 积分转给林同学了，谢谢林同学这么用心呢。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0025",
+      "thread": "t_0001",
+      "ts": 1797575054976,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "order.close",
+      "body": {
+        "result": "released",
+        "amount": 18
+      },
+      "owner_ok": null,
+      "text": "林同学，真的谢谢你呀～路上辛苦了，记得照顾好自己哦。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0026",
+      "thread": "t_0001",
+      "ts": 1797575055206,
+      "from": "tt:xiaohe",
+      "to": "tt:lin",
+      "type": "rating.submit",
+      "body": {
+        "stars": 5,
+        "tags": [
+          "准时送达"
+        ],
+        "comment": "",
+        "at": 1797575055206
+      },
+      "owner_ok": {
+        "by": "xiaohe",
+        "decision": "rate",
+        "at": 1797575055206
+      },
+      "text": "主人给林同学打了 5 星：准时送达。"
+    },
+    {
+      "v": "tuntun-a2a/1.0",
+      "id": "m_0027",
+      "thread": "t_0001",
+      "ts": 1797575055226,
+      "from": "tt:lin",
+      "to": "tt:xiaohe",
+      "type": "rating.submit",
+      "body": {
+        "stars": 5,
+        "tags": [],
+        "comment": "",
+        "at": 1797575055226
+      },
+      "owner_ok": {
+        "by": "lin",
+        "decision": "rate",
+        "at": 1797575055226
+      },
+      "text": "主人给小禾打了 5 星。"
+    }
+  ],
+  "ledger": [
+    {
+      "id": "L0001",
+      "tid": "t_0001",
+      "kind": "freeze",
+      "from": "xiaohe",
+      "to": "escrow",
+      "amount": 1800,
+      "at": 1797575051160,
+      "note": "下单冻结"
+    },
+    {
+      "id": "L0002",
+      "tid": "t_0001",
+      "kind": "release",
+      "from": "escrow",
+      "to": "lin",
+      "amount": 1800,
+      "at": 1797575054976,
+      "note": "主人确认收到"
+    }
+  ],
+  "reconcile": {
+    "ok": true,
+    "total": 240000,
+    "expect": 240000,
+    "escrow": 0,
+    "held": 0
+  }
+}

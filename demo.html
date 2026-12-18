@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>三只豚豚同时在线 · A2A 演示台</title>
+  <link rel="icon" href="assets/img/tt-avatar.png">
+  <style>
+    :root { --ink: #161A26; --ink-2: #4A5064; --ink-3: #7A8194; --blue: #2F78FA; --blue-ink: #1F5FD8; --green: #18A058; --amber: #C27A12; --red: #E5484D; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; color: var(--ink); background: linear-gradient(160deg, #DDE8FD 0%, #EEF3FE 55%, #E6EEFF 100%); overflow: hidden; }
+    header { height: 64px; display: flex; align-items: center; gap: 14px; padding: 0 24px; }
+    header img { width: 44px; height: 38px; object-fit: contain; }
+    header h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: .3px; }
+    header small { display: block; color: var(--ink-3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    header h1 { white-space: nowrap; }
+    header > div:nth-child(2) { min-width: 0; flex: 1 1 auto; }
+    .chips { flex: 0 1 auto; min-width: 0; }
+    @media (max-width: 1280px) { header small { display: none; } }
+    @media (max-width: 1180px) { .chips .chip:nth-child(4) { display: none; } header h1 { font-size: 17px; } }
+    .chips { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; overflow: hidden; }
+    .chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 14px; background: rgba(255,255,255,.72); border: 1px solid #fff; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+    .chip i { width: 8px; height: 8px; border-radius: 50%; background: #B9C0CF; }
+    .chip.ok i { background: var(--green); } .chip.warn i { background: var(--amber); } .chip.bad i { background: var(--red); }
+    button.chip { cursor: pointer; font: inherit; font-size: 13px; }
+    button.chip:hover { background: #fff; }
+    main { display: flex; gap: 20px; padding: 0 24px 20px; height: calc(100% - 64px); }
+    .phones { display: flex; gap: 18px; align-items: flex-start; }
+    .phone { display: grid; gap: 8px; justify-items: center; }
+    .phone__label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+    .phone__label span { font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
+    .phone__label b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 12px; }
+    .phone__frame { position: relative; border-radius: 30px; overflow: hidden; box-shadow: 0 18px 40px rgba(40,70,140,.18), 0 0 0 6px #fff, 0 0 0 7px rgba(150,170,210,.35); background: #EEF3FE; }
+    .phone__frame iframe { position: absolute; left: 0; top: 0; width: 390px; height: 844px; border: 0; transform-origin: 0 0; }
+    .monitor { flex: 1; min-width: 300px; display: flex; flex-direction: column; border-radius: 20px; background: rgba(255,255,255,.62); border: 1px solid #fff; box-shadow: 0 10px 30px rgba(40,70,140,.08); overflow: hidden; }
+    .monitor h2 { margin: 0; padding: 14px 16px 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .monitor h2 code { font-size: 12px; color: var(--blue-ink); background: rgba(214,228,255,.8); padding: 1px 6px; border-radius: 6px; font-weight: 600; }
+    .threads { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 16px 10px; border-bottom: 1px solid rgba(160,175,205,.25); }
+    .threads span { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: rgba(228,233,244,.9); color: var(--ink-2); }
+    .feed { flex: 1; overflow-y: auto; padding: 8px 12px 16px; display: grid; gap: 6px; align-content: start; }
+    .m { display: grid; grid-template-columns: 42px 1fr; gap: 2px 8px; padding: 7px 9px; border-radius: 12px; background: rgba(255,255,255,.8); border: 1px solid rgba(255,255,255,.9); animation: in .35s ease-out; }
+    .m time { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; grid-row: span 2; padding-top: 2px; }
+    .m .h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+    .m code { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--blue-ink); background: rgba(214,228,255,.8); padding: 0 5px; border-radius: 5px; }
+    .m .ok { font-size: 11px; color: #116B3B; background: #DDF5E6; padding: 0 6px; border-radius: 6px; }
+    .m p { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.5; }
+    .m.local { background: rgba(255,247,230,.85); } .m.local code { color: #8A5300; background: #FFE9C2; }
+    .m.sys { background: rgba(232,236,245,.85); }
+    .empty { color: var(--ink-3); text-align: center; padding: 40px 10px; font-size: 13px; }
+    .banner { margin: 0 24px 12px; padding: 10px 14px; border-radius: 12px; background: #FFF4DD; color: #7A4B00; font-size: 13.5px; display: none; }
+    .banner code { background: rgba(255,255,255,.7); padding: 1px 6px; border-radius: 5px; }
+    .tip { padding: 8px 16px 12px; font-size: 12px; color: var(--ink-3); border-top: 1px solid rgba(160,175,205,.25); }
+    @keyframes in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .m { animation: none; } }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="assets/img/tt-avatar.png" alt="">
+    <div>
+      <h1>三只豚豚同时在线 · A2A 演示台</h1>
+      <small>每部手机是一位主人和 TA 的豚豚；豚豚之间按 tuntun-a2a/1.0 协议协商，花积分、见面都要先问主人</small>
+    </div>
+    <div class="chips">
+      <span class="chip" id="mode"><i></i>连接中…</span>
+      <span class="chip" id="online"><i></i>在线 0</span>
+      <span class="chip" id="recon"><i></i>账本 —</span>
+      <span class="chip ok"><i></i>虚拟积分沙盒 · 无真实资金</span>
+      <button class="chip" id="reset" type="button">重置演示</button>
+    </div>
+  </header>
+  <div class="banner" id="banner">当前不是服务模式：三部手机无法共享同一校园。请在项目目录运行 <code>npm start</code> 后打开 <code>http://127.0.0.1:8616/demo.html</code>。</div>
+  <main>
+    <section class="phones" id="phones" aria-label="三部手机"></section>
+    <section class="monitor" aria-label="协议监视器">
+      <h2>协议监视器 <code id="proto">tuntun-a2a/1.0</code></h2>
+      <div class="threads" id="threads"><span>还没有互助单</span></div>
+      <div class="feed" id="feed" aria-live="polite"><div class="empty">在左边小禾的手机里说一句「帮我带份饭…」，<br>这里会实时显示豚豚之间的每一条消息</div></div>
+      <div class="tip">黄色 = 豚豚问主人（本地事件，不出设备）；蓝色 = 豚豚 ↔ 豚豚 A2A 消息；绿色标签 = 带 owner_ok（主人已同意）</div>
+    </section>
+  </main>
+  <script src="src/core/world.js"></script>
+  <script>
+  (function () {
+    var PHONES = [
+      { id: 'xiaohe', name: '小禾', role: '发单', color: '#5B8DEF', path: '#/tt' },
+      { id: 'lin', name: '林同学', role: '可接单', color: '#F08A5D', path: '#/work' },
+      { id: 'chen', name: '陈同学', role: '可接单', color: '#3FB68B', path: '#/work' }
+    ];
+    var NAMES = {};
+    (window.TTWorld ? TTWorld.CLASSMATES : []).forEach(function (c) { NAMES[c.id] = c.name; });
+    NAMES.xiaohe = '小禾';
+    var $ = function (id) { return document.getElementById(id); };
+    var host = $('phones');
+    PHONES.forEach(function (p) {
+      var d = document.createElement('div');
+      d.className = 'phone';
+      d.innerHTML = '<div class="phone__label"><b style="background:' + p.color + '">' + p.name.slice(0, 1) + '</b>' + p.name + '<span>· ' + p.role + '</span></div>' +
+        '<div class="phone__frame"><iframe title="' + p.name + '的手机" src="index.html?as=' + p.id + p.path + '"></iframe></div>';
+      host.appendChild(d);
+    });
+    function fit() {
+      var monitorW = Math.max(300, Math.min(420, innerWidth * 0.26));
+      var k = Math.min(1, (innerHeight - 64 - 20 - 34) / 844, (innerWidth - 48 - 20 - monitorW - 36) / (3 * 390));
+      k = Math.max(0.5, k);
+      Array.prototype.forEach.call(document.querySelectorAll('.phone__frame'), function (f) {
+        f.style.width = Math.round(390 * k) + 'px'; f.style.height = Math.round(844 * k) + 'px';
+        f.firstChild.style.transform = 'scale(' + k + ')';
+      });
+    }
+    fit(); addEventListener('resize', fit);
+
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function who(x) {
+      if (x === 'system') return '系统';
+      if (x === '*') return '全部受邀豚豚';
+      var m = /^(tt|owner):(.+)$/.exec(x || '');
+      if (!m) return x;
+      var n = NAMES[m[2]] || m[2];
+      return m[1] === 'tt' ? n + '的豚豚' : '主人 ' + n;
+    }
+    function hhmm(ts) { var d = new Date(ts); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2); }
+    var shown = {};
+    function render(d) {
+      $('online').className = 'chip ' + (d.online.length ? 'ok' : '');
+      $('online').innerHTML = '<i></i>在线主人 ' + d.online.length + (d.online.length ? '：' + d.online.map(function (x) { return NAMES[x] || x; }).join('、') : '');
+      $('recon').className = 'chip ' + (d.recon.ok ? 'ok' : 'bad');
+      $('recon').innerHTML = '<i></i>' + (d.recon.ok ? '账本已对平' : '账本不平') + ' · 担保中 ' + (d.recon.escrow / 100).toFixed(2);
+      $('proto').textContent = d.protocol;
+      $('threads').innerHTML = d.threads.length ? d.threads.map(function (t) { return '<span>' + esc(t.id) + ' ' + esc(t.title) + ' · ' + esc(t.status) + (t.provider ? ' · ' + esc(NAMES[t.provider] || t.provider) + '接单' : '') + '</span>'; }).join('') : '<span>还没有互助单</span>';
+      var feed = $('feed');
+      if (!d.msgs.length) { shown = {}; feed.innerHTML = '<div class="empty">在左边小禾的手机里说一句「帮我带份饭…」，<br>这里会实时显示豚豚之间的每一条消息</div>'; return; }
+      var atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      if (feed.querySelector('.empty')) feed.innerHTML = '';
+      var ids = {};
+      d.msgs.forEach(function (m) {
+        ids[m.id] = 1;
+        if (shown[m.id]) return;
+        shown[m.id] = 1;
+        var local = /^owner\./.test(m.type) || /^owner:/.test(m.to) || /^owner:/.test(m.from);
+        var el = document.createElement('div');
+        el.className = 'm' + (local ? ' local' : m.from === 'system' ? ' sys' : '');
+        el.innerHTML = '<time>' + hhmm(m.ts) + '</time><div class="h"><code>' + esc(m.type) + '</code>' + esc(who(m.from)) + ' → ' + esc(who(m.to)) + (m.owner_ok ? '<span class="ok">owner_ok · ' + esc(m.owner_ok) + '</span>' : '') + '</div><p>' + esc(m.text) + '</p>';
+        feed.appendChild(el);
+      });
+      if (Object.keys(shown).some(function (k) { return !ids[k]; }) && d.msgs.length < 120) { shown = {}; feed.innerHTML = ''; return render(d); }
+      if (atBottom) feed.scrollTop = feed.scrollHeight;
+    }
+
+    fetch('/api/a2a/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || !j.ok) throw new Error('no server');
+      $('mode').className = 'chip ok';
+      $('mode').innerHTML = '<i></i>服务模式 · ' + (j.ai && j.ai.configured ? 'SAIG ' + esc(j.ai.model) : '规则解析（未配置模型密钥）');
+      var es = new EventSource('/api/a2a/feed');
+      es.addEventListener('feed', function (e) { try { render(JSON.parse(e.data)); } catch (err) { console.error(err); } });
+      es.onerror = function () { $('mode').className = 'chip warn'; $('mode').innerHTML = '<i></i>重连中…'; };
+      es.onopen = function () { $('mode').className = 'chip ok'; $('mode').innerHTML = '<i></i>服务模式 · ' + (j.ai && j.ai.configured ? 'SAIG ' + esc(j.ai.model) : '规则解析（未配置模型密钥）'); };
+    }).catch(function () {
+      $('mode').className = 'chip warn'; $('mode').innerHTML = '<i></i>单机模式';
+      $('banner').style.display = 'block';
+    });
+
+    $('reset').addEventListener('click', function () {
+      if (!confirm('重置演示数据？所有互助单、积分、日记恢复初始状态（只影响本机演示）。')) return;
+      fetch('/api/a2a/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(function () {
+        try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('tuntun/v1/') === 0) localStorage.removeItem(k); }); } catch (e) {}
+        shown = {};
+        Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) { f.contentWindow.location.reload(); });
+      });
+    });
+  })();
+  </script>
+</body>
+</html>

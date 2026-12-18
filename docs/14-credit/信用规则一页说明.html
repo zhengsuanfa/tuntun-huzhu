@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>豚豚互助 · 公开信用规则 · 一页说明</title>
+<style>
+@page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans SC", sans-serif; color: #15172A; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { width: 210mm; height: 296mm; padding: 12mm 13mm 9mm; overflow: hidden; background: linear-gradient(180deg, #E6EEFE 0%, #F3F7FF 22%, #fff 40%); display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; }
+header img { width: 74px; height: 63px; }
+h1 { margin: 0; font-size: 25px; letter-spacing: .5px; }
+.sub { font-size: 12.5px; color: #6B7183; margin-top: 4px; }
+.ver { margin-left: auto; font-size: 12px; font-weight: 700; color: #2B5FD9; background: #E3EDFF; border-radius: 10px; padding: 3px 10px; white-space: nowrap; }
+.red { margin-top: 11px; padding: 9px 13px; border-radius: 10px; background: #FDE7E5; color: #A02A21; font-size: 12.8px; line-height: 1.55; font-weight: 600; }
+.formula { margin-top: 11px; padding: 11px 14px; border-radius: 12px; background: linear-gradient(180deg, #EEF4FF, #E1EBFF); border: 1px solid #fff; font-size: 15.5px; font-weight: 700; line-height: 1.5; }
+.formula small { display: block; font-size: 12px; font-weight: 500; color: #3A3F52; margin-top: 5px; line-height: 1.55; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 18px; margin-top: 13px; flex: 1; align-content: start; }
+section h2 { margin: 0 0 5px; font-size: 14.5px; color: #1866FC; display: flex; align-items: center; gap: 5px; }
+section h2::before { content: ""; width: 4px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, #5694FC, #3079FA); }
+ul, ol { margin: 0; padding-left: 17px; font-size: 12.3px; line-height: 1.6; color: #3A3F52; }
+li + li { margin-top: 2px; }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+.lv { border-radius: 8px; padding: 6px 0; text-align: center; font-size: 11.5px; color: #3A3F52; background: #F2F5FB; }
+.lv b { display: block; font-size: 13.5px; }
+.g b { color: #16834A; } .s b { color: #2B5FD9; } .a b { color: #9A5A00; } .v b { color: #5B4FCF; }
+.ex { grid-column: 1 / -1; background: #F5F8FF; border: 1px solid #E1E9FB; border-radius: 12px; padding: 10px 14px 11px; }
+.ex ol { columns: 2; column-gap: 28px; }
+.ex .end { margin-top: 6px; font-size: 12.5px; color: #136B3D; font-weight: 700; }
+footer { margin-top: 8px; font-size: 10.5px; color: #7D869A; display: flex; justify-content: space-between; gap: 12px; }
+footer span:last-child { white-space: nowrap; }
+</style></head>
+<body><div class="page">
+<header><img src="../../assets/img/tt-star.png" alt=""><div><h1>豚豚互助 · 公开信用规则</h1><div class="sub">豚豚互助 · 互评与信用分 · 对所有同学公开、对所有人一致 · 分数可以手算核对</div></div><span class="ver">v1.0 · 公开</span></header>
+<div class="red">红线：信用分只在豚豚互助的互助场景内使用（匹配排序参考、接单前查看），不对外提供：不开放查询、不导出、不用于评优或任何互助以外的评价。</div>
+<div class="formula">信用分 = 20 + 40 × 平滑完成率 + 40 × (平滑均星 − 1) ÷ 4 − 3 × 超时单 − 5 × 争议单 − 8 × 刷分起数<small>平滑完成率 = (已完成 + 5 × 0.8) ÷ (计入单数 + 5)；平滑均星 = (收到星数合计 + 5 × 3.5) ÷ (收到评价条数 + 5)。每一项四舍五入到 1 位小数，各项相加后四舍五入取整，并限定在 0–100。</small></div>
+<div class="cols">
+<section><h2>统计哪些订单</h2><ul><li>演示基准日（2026-12-18）前 60 天的模拟订单 + 本机完成的互助单；你作为需求方或帮忙方参与的都算。</li><li>已完成：计入完成率，双方可以互评。</li><li>超时：由帮忙方负责（另有判定以责任方为准），计入其完成率分母，并每单扣 3 分。</li><li>争议：经复核判定的责任方计入完成率分母，并每单扣 5 分；尚未判定责任时不计入任何一方。</li><li>已取消（接单前取消或双方协商取消）：不计入任何一方。</li></ul></section>
+<section><h2>互评</h2><ul><li>订单完成后，需求方与帮忙方各自给对方打 1–5 星，可选标签和 100 字以内评语；每方每单只能评一次。</li><li>你收到的星级计入你的均星；未评价不计分，不默认好评。</li><li>完成率 = 已完成 ÷ (已完成 + 你负责的超时单 + 你负责的争议单)。</li></ul><h2 style="margin-top:10px">为什么要平滑</h2><ul><li>相当于每人先自带 5 单「完成率 80%、3.5 星」的保守样本：新人不会因 1 单 5★ 直接满分，也不会因 1 次差评跌到谷底；单数越多，越接近真实表现。</li></ul></section>
+<section><h2>等级</h2>
+<div class="levels"><div class="lv g"><b>靠谱</b>≥85 分</div><div class="lv s"><b>良好</b>70–84 分</div><div class="lv a"><b>需改进</b>&lt;70 分</div><div class="lv v"><b>新手</b>计入&lt;5 单</div></div>
+<h2 style="margin-top:12px">公开与核对</h2><ul><li>规则对所有人公开，任何人都能用「我的信用」里的明细逐项手算核对。</li><li>规则调整会公示新版本号，旧分数按新规则重新计算。</li></ul></section>
+<section><h2>刷分识别（3 种）</h2><ul><li><b>两人互刷好评</b>：同一对同学之间「双方互给 5★」的订单 ≥6 单、两人各当过 ≥2 次需求方，且占两人全部订单的 ≥70%。</li><li><b>多人刷分环</b>：3–5 人按 A→B→C→…→A 单向循环下单，环上每一段（需求方→帮忙方）都有 ≥3 单 5★ 好评。</li><li><b>短时集中好评</b>：同一人 30 分钟内收到 ≥5 条 5★，且这些订单用时中位数 &lt;5 分钟（远快于正常跑腿）。</li><li>处理：命中订单的评价全部不计分、订单不计入完成率；获益账号每起扣 8 分，并标记「待复核」。可申请人工复核，复核通过即恢复。</li></ul></section>
+<section class="ex"><h2>现场算一遍：小禾（模拟数据 240 单，与 App「我的信用」一致）</h2><ol><li>计入单数 = 已完成 21 + 本人负责的超时 1 + 本人负责的争议 0 = 22</li><li>平滑完成率 = (21 + 5×0.8) ÷ (22 + 5) = 92.59%</li><li>完成率分 = 40 × 0.9259 ≈ 37.0</li><li>收到评价 21 条，星数合计 95</li><li>平滑均星 = (95 + 5×3.5) ÷ (21 + 5) = 4.3269</li><li>评价分 = 40 × (4.3269 − 1) ÷ 4 ≈ 33.3</li><li>扣分 = 3×1 + 5×0 + 8×0 = 3</li><li>合计 = 20 + 37.0 + 33.3 − 3 = 87.3 → 信用分 87（靠谱）</li></ol>
+<div class="end">结果：87 分 · 靠谱。任何同学都可在「我的信用 → 分数怎么来的」逐项核对自己的分数。</div></section>
+</div>
+<footer><span>所有同学、楼栋、号码、课表均为虚构示例数据，不对应任何真实学生；积分为虚拟积分。</span><span>gen.mjs 从代码生成</span></footer>
+</div></body></html>

@@ -1,0 +1,162 @@
+/* 豚豚 · A2A 客户端
+   - 服务模式（npm start）：所有豚豚跑在本机服务端，多部手机/多个标签页共享同一校园（SSE 推送状态，POST 下发主人指令）
+   - 单机模式（任意静态服务器）：在页面里跑同一个引擎，只有当前主人是真人，其他同学的主人由模拟决策
+   两种模式共用 src/core/a2a.js，页面只调用 TT.hub 的方法 */
+(function () {
+  'use strict';
+  var TT = window.TT = window.TT || {};
+  var A = window.TTA2A;
+  var KEY = 'tuntun/v1/a2a/state';
+  var listeners = [];
+  var core = null, es = null;
+
+  var hub = {
+    mode: 'local', ready: false, state: A.createState({ seed: 'tuntun-demo' }), rev: 0, online: [],
+    ai: { configured: false },
+    on: function (fn) { listeners.push(fn); },
+    threads: function () { return A.threadsOf(hub.state, TT.me()); },
+    asks: function () { return A.asksOf(hub.state, TT.me()); },
+    thread: function (id) { return hub.state.threads[id] || null; },
+    visible: function (th) { return A.visibleLog(th, TT.me()); },
+    balance: function (id) { return (hub.state.bal[id || TT.me()] || 0) / 100; },
+    publish: function (task) { return cmd({ op: 'publish', task: task }); },
+    answer: function (askId, v, note) { return cmd({ op: 'answer', ask: askId, answer: v, note: note || '' }); },
+    act: function (tid, action, data) { return cmd({ op: 'act', tid: tid, action: action, data: data || {} }); },
+    setRules: function (r) { return cmd({ op: 'rules', rules: r }); },
+    simulate: function (owner, task) { return cmd({ op: 'simulate', as: owner, task: task }); },
+    syncPrefs: syncPrefs,
+    reset: function () {
+      if (hub.mode === 'server') return post('/api/a2a/reset', {});
+      core = makeCore(null); hub.state = core.state; persist(); changed();
+      return Promise.resolve({ ok: true });
+    }
+  };
+  TT.hub = hub;
+
+  function changed() {
+    hub.rev = hub.state.rev;
+    listeners.forEach(function (fn) { try { fn(hub.state); } catch (e) { console.error(e); } });
+    if (TT.refresh) TT.refresh();
+  }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(core.state)); } catch (e) {} }
+  function makeCore(saved) {
+    var c = A.createHub({ seed: 'tuntun-demo', state: saved || undefined, isHuman: function (id) { return id === TT.me(); } });
+    c.on(function () { persist(); });
+    return c;
+  }
+
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: '服务返回异常' }; }); })
+      .catch(function () { return { ok: false, error: '连接本地服务失败' }; });
+  }
+
+  function cmd(c) {
+    c.owner = TT.me();
+    if (hub.mode === 'server') {
+      return post('/api/a2a/cmd', c).then(function (res) {
+        if (res && res.state) { hub.state = res.state; changed(); }
+        return res;
+      });
+    }
+    var now = Date.now(), res;
+    if (c.op === 'publish') res = core.publish(c.owner, c.task, now);
+    else if (c.op === 'simulate') res = c.as !== c.owner ? core.publish(c.as, c.task, now) : { ok: false, error: '不能模拟自己' };
+    else if (c.op === 'answer') {
+      var a = core.state.asks[c.ask];
+      res = a && a.owner === c.owner ? core.answer(c.ask, c.answer, now, c.note) : { ok: false, error: '这不是你的决定' };
+    } else if (c.op === 'act') res = core.act(c.owner, c.tid, c.action, c.data, now);
+    else if (c.op === 'rules') { core.setRules(c.owner, c.rules); res = { ok: true }; }
+    else if (c.op === 'prefs') { if (c.policy) core.setPolicy(c.owner, c.policy); if (c.persona) core.setPersona(c.owner, c.persona); res = { ok: true }; }
+    hub.state = core.state; persist(); changed();
+    if (res && res.thread) res = { ok: true, tid: res.thread.id };
+    return Promise.resolve(res || { ok: false, error: '未知操作' });
+  }
+
+  // 把 #12 授权设置、#16 性格设置、接单规则同步给豚豚引擎
+  var lastPrefs = '';
+  function syncPrefs() {
+    var ctx = TT.ctx; if (!ctx) return;
+    var me = TT.me();
+    var policy = ctx.load('privacy/' + me, null), persona = ctx.load('persona/' + me, null), rules = ctx.load('rules/' + me, null);
+    var sig = JSON.stringify([me, policy, persona, rules]);
+    if (sig === lastPrefs) return;
+    lastPrefs = sig;
+    if (policy || persona) cmd({ op: 'prefs', policy: policy || undefined, persona: persona || undefined });
+    if (rules) cmd({ op: 'rules', rules: rules });
+  }
+
+  TT.tick = function () {
+    if (hub.mode !== 'local' || !core) return;
+    if (core.tick(Date.now())) { hub.state = core.state; changed(); }
+  };
+
+  function startLocal() {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { saved = null; }
+    if (saved && (saved.v !== 1 || !saved.threads)) saved = null;
+    core = makeCore(saved);
+    hub.mode = 'local'; hub.state = core.state; hub.ready = true;
+    window.addEventListener('storage', function (e) {
+      if (e.key !== KEY || !e.newValue) return;
+      try { var st = JSON.parse(e.newValue); if (st.rev > core.state.rev) { core.load(st); hub.state = core.state; changed(); } } catch (err) {}
+    });
+    syncPrefs(); changed();
+  }
+
+  function startServer() {
+    hub.mode = 'server';
+    es = new EventSource('/api/a2a/stream?owner=' + encodeURIComponent(TT.me()));
+    es.addEventListener('state', function (e) {
+      try { var d = JSON.parse(e.data); hub.state = d.state; hub.online = d.online || []; hub.ready = true; changed(); } catch (err) {}
+    });
+    es.onerror = function () { hub.offline = true; if (TT.refresh) TT.refresh(); };
+    es.onopen = function () { hub.offline = false; };
+    syncPrefs();
+  }
+
+  TT.initHub = function () {
+    // file:// 或纯静态服务器 → 单机模式；本项目服务端 → 服务模式
+    if (location.protocol === 'file:') return startLocal();
+    var done = false;
+    var timer = setTimeout(function () { if (!done) { done = true; startLocal(); } }, 900);
+    fetch('/api/a2a/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (done) return; done = true; clearTimeout(timer);
+      if (j && j.ok) { hub.ai = j.ai || { configured: false }; startServer(); } else startLocal();
+    }).catch(function () { if (!done) { done = true; clearTimeout(timer); startLocal(); } });
+  };
+  window.addEventListener('hashchange', function () { syncPrefs(); });
+
+  /* ---------- 真实模型（SAIG）：所有题共用 ----------
+   * hub.aiOn()            服务模式且服务端已配置密钥
+   * hub.aiCall(path, body) → Promise<结果对象 | null>；未配置、网络错误、校验不过都返回 null，调用方回落到规则/模板版本
+   * hub.aiStatus          最近一次调用的状态 { path, ok, code, message, at }（界面可提示「模型暂不可用，已用规则版本」）
+   */
+  hub.aiOn = function () { return hub.mode === 'server' && !!(hub.ai && hub.ai.configured); };
+  hub.aiStatus = null;
+  hub.aiCall = function (path, body) {
+    if (!hub.aiOn()) return Promise.resolve(null);
+    return post(path, body || {}).then(function (r) {
+      var ok = !!(r && r.ok);
+      hub.aiStatus = { path: path, ok: ok, code: ok ? null : (r && r.error && r.error.code) || 'ERROR', message: ok ? '' : (r && r.error && (r.error.message || r.error)) || '模型暂不可用', at: Date.now() };
+      return ok ? r : null;
+    });
+  };
+
+  // 一句话 → 任务卡：模型可用时先走 SAIG（结构化输出 → TTParse.normalize 校验地点/金额/时限），不通过再用规则解析
+  hub.parse = function (text) {
+    var P = window.TTParse, now = Date.now();
+    var local = P.parse(text, now);
+    if (!hub.aiOn()) return Promise.resolve(local);
+    return hub.aiCall('/api/ai/task-card', { text: text, now: now }).then(function (r) {
+      if (r && r.task) {
+        var t = P.normalize(r.task, now, text);
+        if (t) return { ok: true, task: t, missing: [], notes: local.notes || [], source: 'saig:' + (r.model || '') };
+      }
+      return local;
+    });
+  };
+  hub.chat = function (messages, persona) {
+    return hub.aiCall('/api/ai/tt-reply', { messages: messages, persona: persona, owner: TT.me() }).then(function (r) { return r ? r.text : null; });
+  };
+})();

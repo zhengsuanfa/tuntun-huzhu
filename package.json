@@ -1,0 +1,26 @@
+{
+  "name": "tuntun-huzhu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "豚豚互助：一句话找人带饭的 A2A 互助小程序（虚拟积分沙盒 · 全部虚构数据）",
+  "scripts": {
+    "start": "bash scripts/start.sh",
+    "serve": "node server/index.js",
+    "test": "node --test tests/*.test.js",
+    "e2e": "node scripts/e2e.mjs",
+    "smoke:saig": "node scripts/saig-smoke.js",
+    "proto": "node scripts/build-proto.js && node scripts/build-proto.js figma",
+    "pack": "bash scripts/pack.sh",
+    "selftest": "node scripts/selftest.mjs",
+    "e2e:escrow": "node docs/13-escrow/e2e.mjs",
+    "dev:mock": "bash scripts/dev-mock.sh",
+    "mock-llm": "node scripts/mock-llm.mjs",
+    "set-key": "bash scripts/set-key.sh"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

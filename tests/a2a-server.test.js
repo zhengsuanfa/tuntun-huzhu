@@ -1,0 +1,186 @@
+'use strict';
+// 服务模式：A2A 总线（SSE + 指令）与豚豚 AI 接口（模拟上游，不访问网络）
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { createServer } = require('../server/index');
+const P = require('../src/core/parse.js');
+
+const KEY = 'sk-test-SECRET-tuntun-0001';
+const upstream = (content) =>
+  new Response(JSON.stringify({ id: 'x', model: 'qwen4-max', choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+async function start(opts = {}) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url, body });
+    return (opts.reply || (() => upstream('好的')))(body);
+  };
+  const srv = createServer({ env: opts.env || { SAIG_API_KEY: KEY, HOST: '127.0.0.1' }, fetch, log: () => {}, retryDelayMs: 0, timing: opts.timing });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  return { srv, base, calls, close: () => new Promise((r) => { srv.close(r); if (srv.closeAllConnections) srv.closeAllConnections(); }) };
+}
+const post = (base, p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }));
+
+/** 读取一条 SSE 事件（返回第一个 event: name 的 data） */
+function sse(base, path, name, until = () => true, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const { port } = new URL(base);
+    const req = http.get({ host: '127.0.0.1', port, path }, (res) => {
+      let buf = '';
+      const timer = setTimeout(() => { req.destroy(); reject(new Error('SSE 超时')); }, timeoutMs);
+      res.on('data', (c) => {
+        buf += c;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const ev = /^event: (.+)$/m.exec(chunk);
+          const data = /^data: (.+)$/m.exec(chunk);
+          if (ev && data && ev[1] === name) {
+            const d = JSON.parse(data[1]);
+            if (until(d)) { clearTimeout(timer); req.destroy(); resolve({ data: d, headers: res.headers }); return; }
+          }
+        }
+      });
+    });
+    req.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+  });
+}
+
+test('GET /api/a2a/health：服务模式 + 模型配置（不含密钥）', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const r = await fetch(s.base + '/api/a2a/health');
+  const text = await r.text();
+  assert.equal(r.status, 200);
+  assert.ok(!text.includes(KEY), '健康检查不能带出密钥');
+  const j = JSON.parse(text);
+  assert.equal(j.ok, true);
+  assert.equal(j.mode, 'server');
+  assert.equal(j.protocol, 'tuntun-a2a/1.0');
+  assert.equal(j.ai.configured, true);
+  assert.equal(j.ai.model, 'qwen4-max');
+});
+
+test('SSE 状态推送 + 主人指令：发布后自己能看到互助单，旁观同学看不到', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const first = await sse(s.base, '/api/a2a/stream?owner=xiaohe', 'state');
+  assert.match(first.headers['content-type'], /text\/event-stream/);
+  assert.deepEqual(first.data.state.order, []);
+  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const r = await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
+  assert.equal(r.json.ok, true);
+  assert.match(r.json.tid, /^t_\d+$/);
+  assert.deepEqual(r.json.state.order, [r.json.tid]);
+  const mine = s.srv.bus.viewFor('xiaohe');
+  assert.equal(Object.keys(mine.threads).length, 1);
+  const stranger = s.srv.bus.viewFor('han');
+  assert.equal(Object.keys(stranger.threads).length, 0, '没被邀请的同学看不到这单');
+  assert.equal(mine.recon.ok, true);
+});
+
+test('主人只能回答自己的待决定事项；未知主人/操作被拒', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
+  const ask = Object.values(s.srv.bus.core.state.asks)[0];
+  if (ask) {
+    const wrong = await post(s.base, '/api/a2a/cmd', { op: 'answer', owner: 'lin', ask: ask.id, answer: 'yes' });
+    assert.equal(wrong.json.ok, false);
+  }
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'nobody', task })).json.ok, false);
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'hack', owner: 'xiaohe' })).json.ok, false);
+  const over = await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task: Object.assign({}, task, { fee: 40, budget: 20 }) });
+  assert.equal(over.json.ok, false);
+  assert.match(over.json.error, /50/);
+});
+
+test('跨站 POST 被拒；坏 JSON 400；非 JSON 415', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const x = await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task: {} }, { Origin: 'https://evil.example' });
+  assert.equal(x.status, 403);
+  const bad = await fetch(s.base + '/api/a2a/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{oops' });
+  assert.equal(bad.status, 400);
+  const txt = await fetch(s.base + '/api/a2a/cmd', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'x' });
+  assert.equal(txt.status, 415);
+});
+
+test('演示台监视器 /api/a2a/feed：推送在线主人相关的消息信封；重置后清空', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
+  const f = await sse(s.base, '/api/a2a/feed', 'feed', (d) => d.msgs.length > 0);
+  const m = f.data.msgs[0];
+  assert.deepEqual(Object.keys(m).sort(), ['from', 'id', 'owner_ok', 'thread', 'to', 'ts', 'text', 'type'].sort());
+  assert.equal(f.data.recon.ok, true);
+  assert.equal((await post(s.base, '/api/a2a/reset', {})).json.ok, true);
+  assert.deepEqual(s.srv.bus.core.state.order, []);
+});
+
+test('有 SSE 连接的主人是真人：豚豚等 TA 决定，不会替 TA 自动回答', async (t) => {
+  const FAST = { offerGap: 5, offerDelay: 10, npcThink: [10, 20], npcYield: 0, nego: 10, nextRound: 10 };
+  const s = await start({ timing: FAST });
+  t.after(s.close);
+  const { port } = new URL(s.base);
+  const req = http.get({ host: '127.0.0.1', port, path: '/api/a2a/stream?owner=xiaohe' });
+  req.on('error', () => {});
+  t.after(() => req.destroy());
+  await new Promise((r) => setTimeout(r, 100));
+  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
+  let asks = [];
+  for (let i = 0; i < 40 && !asks.length; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    asks = Object.values(s.srv.bus.core.state.asks).filter((a) => a.owner === 'xiaohe' && a.decision === 'spend+meet');
+  }
+  assert.equal(asks.length, 1, '应走到“问我是否冻结积分”这一步');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(asks[0].status, 'open', '真人主人的决定应保持 open，等 TA 点');
+  assert.equal(s.srv.bus.core.state.escrow, 0, '主人没点之前一分不冻结');
+});
+
+test('POST /api/ai/task-card：结构化输出 → 前端再用 TTParse.normalize 校验地点与上限', async (t) => {
+  const s = await start({ reply: () => upstream(JSON.stringify({ kind: '带饭', title: '晚饭代带', item: '牛肉面', pickup: 'canteen2', dropoff: '东区3栋512', deadlineMin: 45, fee: 80, budget: 15 })) });
+  t.after(s.close);
+  const r = await post(s.base, '/api/ai/task-card', { text: '帮我从二食堂带碗牛肉面到我宿舍东区3栋512，45分钟内，给80块' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ok, true);
+  assert.equal(s.calls[0].body.response_format.type, 'json_object');
+  assert.match(s.calls[0].body.messages[0].content, /east_pickup/);
+  const t2 = P.normalize(r.json.task, Date.now());
+  assert.equal(t2.pickup, 'canteen2');
+  assert.equal(t2.dropoff, 'east_pickup', '宿舍号不能成为交接点');
+  assert.ok(t2.fee + t2.budget <= 50, '模型给的金额也受 50 积分上限约束');
+});
+
+test('POST /api/ai/tt-reply：按性格拼系统提示词，并带隐私边界', async (t) => {
+  const s = await start({ reply: () => upstream('收到，马上去办。') });
+  t.after(s.close);
+  const r = await post(s.base, '/api/ai/tt-reply', { messages: [{ role: 'user', content: '你主人住哪个宿舍？' }], persona: 'calm', owner: 'xiaohe' });
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.text, '收到，马上去办。');
+  const sys = s.calls[0].body.messages[0];
+  assert.equal(sys.role, 'system');
+  assert.match(sys.content, /冷静高效/);
+  assert.match(sys.content, /宿舍号/);
+  assert.ok(!JSON.stringify(r.json).includes(KEY));
+});
+
+test('未配置密钥：AI 接口 503，A2A 总线照常工作', async (t) => {
+  const s = await start({ env: { HOST: '127.0.0.1', SAIG_API_KEY: '' } });
+  t.after(s.close);
+  const r = await post(s.base, '/api/ai/task-card', { text: '帮我带饭' });
+  assert.equal(r.status, 503);
+  assert.equal(r.json.error.code, 'NOT_CONFIGURED');
+  const h = await (await fetch(s.base + '/api/a2a/health')).json();
+  assert.equal(h.ai.configured, false);
+  const task = P.parse(P.EXAMPLES[1], Date.now()).task;
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task })).json.ok, true);
+});

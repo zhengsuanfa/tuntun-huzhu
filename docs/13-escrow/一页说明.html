@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>豚豚互助 · #13 互助单担保结算（沙盒）· 一页说明</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+    font-size: 8.9pt; line-height: 1.36; color: #18213D; background: #fff;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .page { width: 183mm; height: 271mm; overflow: hidden; margin: 0 auto; display: flex; flex-direction: column; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 3mm; border-bottom: 2.5px solid #2F6BF0; padding-bottom: 1.6mm; margin-bottom: 2mm; }
+  h1 { font-size: 15pt; margin: 0; letter-spacing: .5px; }
+  h1 small { font-size: 9pt; font-weight: 600; color: #56607C; margin-left: 2mm; }
+  .meta { text-align: right; font-size: 8.4pt; white-space: nowrap; color: #56607C; line-height: 1.5; }
+  .meta b { color: #18213D; }
+  .redline { background: #E7EEFF; border: 1px solid #C7D8FF; border-radius: 6px; padding: 1.2mm 2.2mm; margin-bottom: 2mm; font-size: 8.6pt; }
+  .redline b { color: #2456D6; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 4.5mm; flex: 1; }
+  section { margin-bottom: 1.7mm; break-inside: avoid; }
+  h2 { font-size: 9.8pt; margin: 0 0 .8mm; padding-left: 2mm; border-left: 3.5px solid #2F6BF0; line-height: 1.25; }
+  p { margin: 0 0 .6mm; }
+  ul, ol { margin: 0; padding-left: 4.2mm; }
+  li { margin: 0 0 .2mm; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 8.4pt; background: #F2F5FC; padding: 0 1mm; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; font-size: 8.3pt; line-height: 1.3; }
+  th, td { border: 1px solid #D8DFF1; padding: .45mm 1.2mm; text-align: left; vertical-align: top; }
+  th { background: #EEF2FC; font-weight: 700; white-space: nowrap; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 8pt; font-weight: 700; padding: 0 1.4mm; border-radius: 99px; }
+  .t-g { background: #E3F8EC; color: #0B7A4B; } .t-b { background: #E8F1FF; color: #1D57AE; } .t-a { background: #FFE7B8; color: #904900; }
+  .inv { background: #F7F9FF; border-radius: 5px; padding: 1.2mm 2mm; }
+  .score td:first-child { font-weight: 800; color: #2456D6; white-space: nowrap; text-align: center; }
+  .muted { color: #56607C; }
+  footer { border-top: 1px solid #E3E8F5; padding-top: 1.4mm; font-size: 8.4pt; color: #56607C; display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>豚豚互助 · 担保结算台</h1><div style="font-size:9pt;font-weight:700;color:#56607C">#13 互助单担保结算（沙盒）· 一页说明</div>
+    </div>
+    <div class="meta">题号：<b>#13</b>　选手编号：<b>____________</b><br>入口 <code>index.html#/escrow</code> · 2026-12-18</div>
+  </header>
+
+  <div class="redline"><b>红线：虚拟积分沙盒 · 无真实资金。</b>只用虚拟积分（最小单位 0.01）；无收款码、充值、提现、支付接口或兑换承诺；小禾、阿川、人工复核员均为虚构身份，页面上的“模拟身份”只是单机切换，不是登录。单笔硬上限 50.00 积分仅对应题设“单笔 50 元”的模拟上限。</div>
+
+  <div class="cols">
+    <div>
+      <section>
+        <h2>场景</h2>
+        <p>同学请人带饭：委托人下单即把跑腿费从可用余额<b>冻结</b>到本单，跑腿人接单前就能看到报酬已锁定；委托人确认收到后才<b>放款</b>；无人接单到期<b>原路退回</b>；有分歧可<b>争议</b>，由人工复核裁决。每单有完整流水，可从期初独立重放对账；单笔与每日上限可设。</p>
+      </section>
+      <section>
+        <h2>启动方法</h2>
+        <ul>
+          <li><code>npm start</code>（Node ≥ 18，默认 8616 端口），或任意静态服务，打开 <code>index.html#/escrow</code>；也可从右上角「•••」→「担保结算台（#13）」进入。不需要 AI、密钥或网络。</li>
+          <li><b>页面：</b><code>/escrow</code> 结算台 · <code>/escrow/new</code> 新建 · <code>/escrow/o/:id</code> 订单进度 · <code>/escrow/ledger</code> 总账本 · <code>/escrow/limits</code> 限额设置。</li>
+          <li><b>重置：</b>结算台「重置担保沙盒」或全局「•••」→「重置演示数据」，回到 100.00 / 20.00、限额 50 / 80。</li>
+        </ul>
+      </section>
+      <section>
+        <h2>3 个角色（页面顶部“模拟身份”切换，不动账）</h2>
+        <table>
+          <tr><th>角色</th><th>权限</th></tr>
+          <tr><td>小禾 · 委托人</td><td>下单并冻结、确认收到并放款、发起争议</td></tr>
+          <tr><td>阿川 · 跑腿人</td><td>立即接单、标记已送达、发起争议</td></tr>
+          <tr><td>复核员</td><td>仅裁决“待人工复核”：写理由 + 明确选去向</td></tr>
+        </table>
+        <p class="muted" style="margin-top:.5mm">“系统”只对到期的待接单自动退回；业务层每次都重新检查角色、状态和时间。</p>
+      </section>
+      <section>
+        <h2>4 个分支</h2>
+        <ol>
+          <li><span class="tag t-g">放款</span> 下单 → 待接单 → 接单 → 配送中 → 送达 → 待确认 → 小禾确认 → 已放款</li>
+          <li><span class="tag t-b">退回</span> 待接单到截止（15 / 30 / 60 秒）无人接 → 系统自动 → 已退款</li>
+          <li><span class="tag t-a">争议</span> 配送中 / 待确认 → 当事人填原因 → 待人工复核（冻结不变）</li>
+          <li><span class="tag t-g">裁决</span> 复核员写理由并选 退回委托人 → 已退款 ／ 放款给跑腿人 → 已放款</li>
+        </ol>
+        <p class="muted" style="margin-top:.5mm">已退款 / 已放款为终态，无出边；重复点击、刷新、过期计时器都不会二次动账。</p>
+      </section>
+      <section>
+        <h2>连续验收数值（小禾可用 / 阿川可用 / 冻结中）</h2>
+        <table>
+          <tr><th>步骤</th><th>操作</th><th class="n">预期</th></tr>
+          <tr><td>初始</td><td>期初，总额恒为 120.00</td><td class="n">100.00 / 20.00 / 0.00</td></tr>
+          <tr><td>A1</td><td>下单 12.00（接单、送达不动账）</td><td class="n">88.00 / 20.00 / 12.00</td></tr>
+          <tr><td>A2</td><td>小禾确认收到</td><td class="n">88.00 / 32.00 / 0.00</td></tr>
+          <tr><td>B1</td><td>再下 8.00，无人接单</td><td class="n">80.00 / 32.00 / 8.00</td></tr>
+          <tr><td>B2</td><td>15 秒到期自动退回</td><td class="n">88.00 / 32.00 / 0.00</td></tr>
+          <tr><td>C1</td><td>下 15.00 → 接单 → 争议</td><td class="n">73.00 / 32.00 / 15.00</td></tr>
+          <tr><td>C2</td><td>裁决退款（主线）</td><td class="n">88.00 / 32.00 / 0.00</td></tr>
+          <tr><td>C2′</td><td>C1 副本裁决放款</td><td class="n">73.00 / 47.00 / 0.00</td></tr>
+        </table>
+        <p class="muted" style="margin-top:.5mm">今日占用：C1 时 27.00 / 剩余 53.00；主线退款后 12.00 / 68.00；副本放款后 27.00 / 53.00。</p>
+      </section>
+    </div>
+
+    <div>
+      <section>
+        <h2>账本不变量</h2>
+        <div class="inv">
+          <p><b>双方可用之和 + 冻结总额 = 期初总额（120.00）</b>；每单恰好冻结一次、最多结算一次，退款与放款互斥；终态冻结归零，未终结的冻结额 = 订单金额。</p>
+          <p style="margin:0">内部用整数“分”、严格十进制解析；状态与记账在同一次快照写入，失败保留旧状态；请求 ID 防重。「总账本」从期初<b>独立重放</b>每笔流水，逐笔校验来源、去向、同额成对、交易号唯一、前后余额连续、非负、订单归属与冻结额，一增一减但总额不变也会报警。</p>
+        </div>
+      </section>
+      <section>
+        <h2>限额口径</h2>
+        <ul>
+          <li><b>单笔上限</b>默认 50.00，硬上限 50.00，只能下调；50.00 通过、50.01 拦截。</li>
+          <li><b>每日上限</b>默认 80.00；按<b>北京时间自然日</b>、按小禾<b>下单日期</b>统计。</li>
+          <li><b>已放款 + 仍冻结</b>占用额度；<b>已退款</b>释放原下单日额度，跨日退款不增加今天额度。</li>
+          <li>今日剩余 = max(0, 上限 − 占用)；修改只约束之后的新单，<b>不追溯改账</b>；拒单不改资金或额度。</li>
+          <li>例：单笔 40、每日 60 → 35 ✓、25 ✓、0.01 ✗；25 超时退回后剩余恢复 25.00。</li>
+        </ul>
+      </section>
+      <section>
+        <h2>评分点 → 具体按钮</h2>
+        <table class="score">
+          <tr><th>分</th><th>评分项</th><th>页面操作</th></tr>
+          <tr><td>40</td><td>冻结 / 放款 / 退回 / 争议</td><td>「新建互助单」→「下单并冻结」→「切换为阿川」→「立即接单」→「标记已送达」→「切换为小禾」→「确认收到并放款」；B 单等倒计时归零自动退回；「发起争议」→「切换为复核员」→「确认裁决」</td></tr>
+          <tr><td>25</td><td>账本能对平</td><td>结算台「账本对平」条；订单页「本单账本」看成对分录、前 → 后余额与交易号；「总账本」看期初 / 双方可用 / 在途冻结 / 差额与 7 条不变量，点「重新核对」</td></tr>
+          <tr><td>15</td><td>单笔与每日限额可配置</td><td>「今日额度」→「限额设置」→「保存并回读」；50.01 报错；新建页实时显示是否超限，超限下单被拦截</td></tr>
+          <tr><td>20</td><td>文档</td><td>README、本页、状态流转图（结算台「状态流转图」）、现场演示脚本、自测记录、5 张截图</td></tr>
+        </table>
+      </section>
+      <section>
+        <h2>自测结果与交付物</h2>
+        <ul>
+          <li>单元测试 <code>tests/escrow.test.js</code> <b>15 / 15</b>；验收数值 <code>acceptance.js</code> <b>25 / 25</b>；真实 Chrome 走查 <code>e2e.mjs</code> <b>66 / 66</b>（B 单真实等待 14.9 秒后自动退回）。</li>
+          <li>页面 <code>src/ui/pages/escrow.js</code>；业务核心 <code>src/core/escrow.js</code>（浏览器与测试共用）；文档在 <code>docs/13-escrow/</code>，截图在 <code>screenshots/13/</code>。</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+
+  <footer><span>豚豚互助 · 担保结算台 · 虚拟积分沙盒 · 无真实资金 · 所有身份均为虚构</span><span>#13</span></footer>
+</div>
+</body>
+</html>

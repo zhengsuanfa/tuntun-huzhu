@@ -1,0 +1,191 @@
+// #11 端到端：真实服务模式（本进程起服务，不访问外网）+ 三部手机（无头 Chrome）走完一单。
+//   node scripts/e2e.mjs            跑流程 + 校验
+//   node scripts/e2e.mjs --shots    额外输出 screenshots/11/*.png 与 docs/11-a2a/示例会话.json
+//   node scripts/e2e.mjs --mock-llm 进程内启动本地模拟模型（scripts/mock-llm.mjs），所有 AI 走模拟模型：
+//                                   同一套三手机流程 + 模型相关检查（任务卡来自模型、豚豚的话被改写、闲聊回复、改写都过校验）
+// 流程：小禾一句话 → 任务卡 → 发布 → 小禾/林/陈 三只豚豚 + 其他同学的豚豚按协议找人 → 林同学主人点“接这单”
+//       → 两只豚豚协商（拒绝宿舍号）→ 小禾确认冻结 → 林同学已取到/已送达 → 小禾确认收到 → 双方互评 → 账本对平
+import { chromium } from 'playwright-core';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { createServer } = require('../server/index.js');
+const SHOTS = process.argv.includes('--shots');
+const MOCK = process.argv.includes('--mock-llm');
+// 模拟模型的截图不进交付目录（screenshots/11 只放真实流程截图）
+const OUT = MOCK ? path.join(os.tmpdir(), 'tuntun-e2e-mock-llm') : path.join(ROOT, 'screenshots', '11');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let mock = null;
+let env = { HOST: '127.0.0.1', SAIG_API_KEY: '' };
+if (MOCK) {
+  const { startMockLLM } = await import('./mock-llm.mjs');
+  mock = await startMockLLM({ port: 0 });
+  env = { HOST: '127.0.0.1', AI_PROVIDER: 'saig', SAIG_BASE_URL: mock.url, SAIG_MODEL: 'mock-qwen', SAIG_API_KEY: 'mock' };
+  console.log(`[e2e] 模型请求发往本地模拟模型 ${mock.url}（不是真实 SAIG）`);
+}
+const srv = createServer({ env, log: () => {} });
+await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${srv.address().port}`;
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const errors = [];
+const checks = [];
+const ok = (cond, what) => { checks.push([!!cond, what]); if (!cond) console.error('✗ ' + what); else console.log('✓ ' + what); };
+
+async function phone(as, route) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(as + ': ' + e));
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errors.push(as + ': ' + m.text()); });
+  await page.goto(`${base}/index.html?as=${as}${route}`, { waitUntil: 'load' });
+  await page.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'server', null, { timeout: 8000 });
+  return page;
+}
+async function shot(page, name, full) {
+  if (!SHOTS) return;
+  fs.mkdirSync(OUT, { recursive: true });
+  if (full) await page.screenshot({ path: path.join(OUT, name), fullPage: false });
+  else await page.locator('#app').screenshot({ path: path.join(OUT, name) });
+}
+const text = (page) => page.locator('#view').innerText();
+
+try {
+  const X = await phone('xiaohe', '#/tt');
+  const L = await phone('lin', '#/work');
+  const C = await phone('chen', '#/work');
+  ok(true, '三部手机进入服务模式（同一校园，SSE 实时同步）');
+  if (MOCK) {
+    ok(await X.evaluate(() => TT.hub.aiOn()), '[模型] 页面检测到服务端已配置模型（hub.aiOn）');
+    await X.fill('#ttInput', '你好呀，你是谁？');
+    await X.press('#ttInput', 'Enter');
+    await X.waitForSelector('[data-talk="saig"], [data-talk="rule"]', { timeout: 8000 });
+    ok(await X.locator('[data-talk="saig"] .ai-tag--saig').count() > 0, '[模型] 不是任务的话 → 豚豚用模型按性格回复（tt-reply，标 SAIG）');
+  }
+
+  // 1) 一句话 → 任务卡
+  await X.click('[data-act="a2a:example"] >> nth=0');
+  await X.waitForSelector('[data-act="a2a:publish"]');
+  ok(/鸡腿饭/.test(await text(X)) && /东区公共取餐点/.test(await text(X)), '一句话被整理成任务卡（餐品/取件/交接/时间/跑腿费）');
+  if (MOCK) ok(await X.locator('.aa-task .ai-tag--saig').count() > 0 && /用 SAIG 模型理解好了/.test(await text(X)), '[模型] 任务卡来自模型（task-card → TTParse.normalize 校验，标 SAIG 生成）');
+  await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
+  await sleep(300);
+  await shot(X, '01-一句话变任务卡.png');
+  await X.click('[data-act="a2a:publish"]');
+
+  // 2) 协议找人：林、陈的豚豚各自按规则预筛后来问主人
+  await L.waitForSelector('[data-act="a2a:askme"]', { timeout: 12000 });
+  await C.waitForSelector('[data-act="a2a:askme"]', { timeout: 12000 });
+  ok(true, '林同学、陈同学的豚豚收到 task.offer，预筛通过后来问主人（问我接吗）');
+  await L.click('[data-act="a2a:askme"]');
+  await L.waitForSelector('#layer .sheet');
+  await sleep(400);
+  await shot(L, '02-接单方豚豚先问主人.png');
+  await L.click('#layer button:has-text("接这单")');
+
+  // 3) 协商：对方打听宿舍号被拒；谈好后问小禾是否冻结
+  await X.waitForSelector('[data-act="a2a:answer"][data-v="yes"]', { timeout: 15000 });
+  const xt = await text(X);
+  ok(/林同学的豚豚/.test(xt) && /已接单/.test(xt), '林同学接单，另两位的邀约自动撤回（task.cancel）');
+  ok(/宿舍号属于「不能说」/.test(xt), '对方豚豚打听宿舍号 → 被拒绝，改在公共取餐点交接');
+  ok(/确认后冻结 18 积分/.test(xt), '花积分 + 见面前先问主人（spend+meet）');
+  if (MOCK) {
+    const tagged = await X.waitForFunction(() => document.querySelectorAll('#view .aa-ai .ai-tag--saig').length > 0, null, { timeout: 8000 }).then(() => true).catch(() => false);
+    ok(tagged, '[模型] 小禾的对话里出现豚豚按性格改写的话（m.ai，标 SAIG）');
+  }
+  await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
+  await sleep(300);
+  await shot(X, '03-两只豚豚协商并问主人.png');
+  await X.click('[data-act="a2a:answer"][data-v="yes"]');
+  await X.click('#layer button:has-text("确认冻结")');
+  await sleep(800);
+
+  // 4) 履约
+  const tid = await X.evaluate(() => TT.hub.threads()[0].id);
+  await L.evaluate((id) => { location.hash = '#/t/' + id; }, tid);
+  await L.waitForSelector('[data-stage="picked_up"]');
+  await L.click('[data-stage="picked_up"]');
+  await sleep(600);
+  await X.evaluate((id) => { location.hash = '#/t/' + id; }, tid);
+  await X.waitForSelector('.aa-ptitle');
+  await X.waitForFunction(() => !document.querySelector('#toasts .toast'), null, { timeout: 6000 }).catch(() => {});
+  await sleep(400);
+  await shot(X, '04-订单进度与冻结.png');
+  await L.click('[data-stage="delivered"]');
+  await X.waitForFunction(() => /已送达/.test(document.querySelector('.aa-ptitle') ? document.querySelector('.aa-ptitle').textContent : ''), null, { timeout: 8000 });
+  await X.click('[data-act="a2a:receive"] >> nth=0');
+  await X.click('#layer button:has-text("确认收到")');
+  await X.waitForSelector('[data-act="a2a:rate"]', { timeout: 8000 });
+  await X.click('[data-act="a2a:tag"] >> nth=0');
+  await X.click('[data-act="a2a:rate"]');
+  await L.waitForSelector('[data-act="a2a:rate"]', { timeout: 8000 });
+  await L.click('[data-act="a2a:rate"]');
+  await sleep(1200);
+
+  const core = srv.bus.core;
+  const th = core.state.threads[tid];
+  ok(th.status === 'closed' && th.result === 'released', '确认收到后放款，互助单完成');
+  ok(Object.keys(th.ratings).length === 2, '双方互评（rating.submit × 2）');
+  const tts = new Set();
+  th.log.forEach((m) => [m.from, m.to].forEach((x) => /^tt:/.test(x) && tts.add(x)));
+  ok(tts.size >= 3, `参与协商的豚豚 ${tts.size} 只（≥3）`);
+  ok(['tt:xiaohe', 'tt:lin', 'tt:chen'].every((x) => tts.has(x)), '三只在线豚豚（小禾/林/陈）都参与了这单');
+  const need = { 'task.accept': 'accept+meet', 'order.confirm': 'spend+meet', 'order.receive': 'receive' };
+  ok(Object.keys(need).every((t) => { const m = th.log.find((x) => x.type === t); return m && m.owner_ok && m.owner_ok.decision === need[t]; }), '接单/冻结/收货消息都带 owner_ok（主人亲自同意）');
+  const rec = core.reconcile();
+  ok(rec.ok && rec.escrow === 0, `账本对平：总额 ${rec.total / 100} = 初始 ${rec.expect / 100}，担保中 0`);
+  ok(core.state.bal.xiaohe === 10000 - 1800 && core.state.bal.lin === 10000 + 1800, '小禾 100 → 82，林同学 100 → 118（虚拟积分）');
+  ok(!JSON.stringify(th.log).includes(require('../src/core/world.js').get('xiaohe').private.dorm), '全部消息中没有出现小禾的宿舍号');
+  // #16：完成后两边各自生成豚豚日记，且通过 20 项核对
+  const diaryOf = (P, who) => P.evaluate(([w, id]) => { const l = TT.ctx.load('diary/' + w, []); const d = l.find((x) => (x.thread || '') === id); if (!d) return null; const v = TTDiary.verify(d, d.messages); return { title: d.title, persona: d.persona, ok: v.ok, passed: v.passed, total: v.total }; }, [who, tid]);
+  const dx = await diaryOf(X, 'xiaohe'), dl = await diaryOf(L, 'lin');
+  ok(dx && dx.ok && dl && dl.ok && dx.persona !== dl.persona, `双方豚豚各写一篇日记且核对全过（小禾·${dx && dx.persona} ${dx && dx.passed}/${dx && dx.total}，林·${dl && dl.persona} ${dl && dl.passed}/${dl && dl.total}）`);
+  if (MOCK) {
+    const A = require('../src/core/a2a.js');
+    const kit = require('../server/ai/kit.js');
+    const rewritten = th.log.filter((m) => m.ai);
+    const st = srv.bus.sayStats();
+    ok(rewritten.length >= 3 && rewritten.every((m) => m.ai.source === 'saig' && /^tt:/.test(m.from)), `[模型] 这单有 ${rewritten.length} 条豚豚消息由模型改写（≥3；队列：完成 ${st.done}、拒收 ${st.rejected}、失败 ${st.failed}、过期 ${st.stale}、丢弃 ${st.dropped}）`);
+    ok(th.log.every((m) => A.validate(m).ok) && rewritten.every((m) => !/[¥￥块]|元(?!气)/.test(m.text) && !kit.leaks(m.text).length && m.text.length <= 120), '[模型] 改写后的消息全部通过协议校验，没有元/¥/块，没有任何隐私字段');
+    const feats = new Set(mock.calls.map((c) => c.feature));
+    ok(feats.has('task-card') && feats.has('tt-say') && feats.has('tt-reply'), `[模型] 真正经过模型调用链：${[...feats].join('、')}`);
+  }
+
+  // 5) 三机演示台
+  if (SHOTS && !MOCK) {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 960 }, deviceScaleFactor: 1.5 });
+    const d = await ctx.newPage();
+    await d.goto(`${base}/demo.html`, { waitUntil: 'load' });
+    await d.waitForFunction(() => document.querySelectorAll('#feed .m').length > 5, null, { timeout: 8000 });
+    await d.evaluate((id) => {
+      const fr = document.querySelectorAll('iframe');
+      fr[0].contentWindow.location.hash = '#/t/' + id;
+      fr[1].contentWindow.location.hash = '#/t/' + id;
+      fr[2].contentWindow.location.hash = '#/work';
+    }, tid);
+    await sleep(2500);
+    await d.evaluate(() => { const f = document.getElementById('feed'); f.scrollTop = f.scrollHeight; });
+    await sleep(300);
+    await d.screenshot({ path: path.join(OUT, '05-三只豚豚同时在线演示台.png') });
+    await ctx.close();
+    // 真实会话记录：给协议文档做附录
+    const dir = path.join(ROOT, 'docs', '11-a2a');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '示例会话.json'), JSON.stringify({ note: '由 scripts/e2e.mjs 真实跑出的一单（服务模式、虚构数据、虚拟积分）。时间戳为运行时刻。', thread: { id: th.id, task: th.task, terms: th.terms, rounds: th.rounds, status: th.status, result: th.result }, messages: th.log, ledger: core.state.ledger.filter((e) => e.tid === th.id), reconcile: rec }, null, 2));
+  }
+} catch (e) {
+  errors.push('脚本异常：' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
+} finally {
+  await browser.close();
+  await new Promise((r) => { srv.close(r); if (srv.closeAllConnections) srv.closeAllConnections(); });
+  if (mock) await mock.close();
+}
+const bad = errors.filter((e) => !/404|Failed to load resource/.test(e));
+if (bad.length) console.error('页面错误：\n' + bad.join('\n'));
+const passed = checks.filter((c) => c[0]).length;
+console.log(`\nE2E：${passed}/${checks.length} 项通过${bad.length ? `，页面错误 ${bad.length} 条` : ''}`);
+process.exit(passed === checks.length && checks.length > 0 && !bad.length ? 0 : 1);

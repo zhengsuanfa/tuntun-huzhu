@@ -1,0 +1,23 @@
+.env
+.env.local
+node_modules/
+tmp/
+*.log
+.DS_Store
+
+# 与 scripts/pack.sh 一致：不公开内部开发契约、本机证据目录；Figma 参考图只保留原型对照页用到的
+docs/dev/
+evidence/
+prototype/ref/*
+!prototype/ref/01.png
+!prototype/ref/03.png
+!prototype/ref/04.png
+!prototype/ref/05.png
+!prototype/ref/09.png
+!prototype/ref/10.png
+!prototype/ref/11.png
+!prototype/ref/12.png
+!prototype/ref/13.png
+!prototype/ref/14.png
+!prototype/ref/15.png
+!prototype/ref/16.png
