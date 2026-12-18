@@ -87,6 +87,7 @@
   function taskCard(ctx, t, opts) {
     opts = opts || {};
     var rows = [['smile', t.kind === '带饭' ? '餐品' : '物品', t.item], ['home2', '取件', place(t.pickup)], ['pin', '交接', place(t.dropoff)], ['clock', '时间', t.deadlineText]];
+    if (t.invite && t.invite.length) rows.push(['user', '先问', t.invite.map(nm).join('、')]);
     return '<div class="card aa-task">' +
       '<div class="aa-task__head">' + kimg(ctx, t.kind) + '<b>' + ctx.esc(t.title) + '</b>' + (opts.badge || '') + '</div>' +
       '<div class="kv">' + rows.map(function (r) { return '<div class="kv__row">' + ctx.icon(r[0]) + '<span class="k">' + r[1] + '</span><span class="v v--r">' + ctx.esc(r[2]) + '</span></div>'; }).join('') + '</div>' +
@@ -190,21 +191,18 @@
     return '';
   }
 
-  /* ---------- 草稿任务卡 ---------- */
+  /* ---------- 待确认的任务卡（模型整理的） ---------- */
+  var GUESS_LABEL = { item: '物品', pickup: '取件点', dropoff: '交接点', time: '时间', fee: '跑腿费', budget: '代垫费用' };
   function draftCard(ctx, st) {
-    var d = st.draft; if (!d) return '';
-    if (!d.res) return aiOn() ? bubbleHTML(ctx, ctx.aiThinking(d.photo ? '豚豚在看照片理解…' : '豚豚在用 SAIG 理解…')) : bubbleTT(ctx, '我理解一下…');
-    if (!d.res.ok) return bubbleTT(ctx, d.res.error || '没太听懂，可以说说要带什么、送到哪、几点前吗？');
-    var t = d.res.task, notes = (d.res.notes || []).map(function (n) { return '<div class="note note--amber" style="margin-top:8px">' + ctx.icon('shield') + ctx.esc(n) + '</div>'; }).join('');
-    var miss = (d.res.missing || []).filter(function (k) { return k !== 'kind'; });
-    var ask = miss.length ? '<div class="hint" style="margin-top:8px;justify-content:flex-start">' + ctx.icon('info') + '没说的我先按常见情况填了：' + miss.map(function (k) { return { pickup: '取件点', dropoff: '交接点', time: '时间', fee: '跑腿费' }[k]; }).join('、') + '，可以改</div>' : '';
+    var d = st.draft, t = d.res.task;
+    var guessed = (d.res.guessed || []).map(function (k) { return GUESS_LABEL[k]; }).filter(Boolean);
+    var ask = guessed.length ? '<div class="hint" style="margin-top:8px;justify-content:flex-start">' + ctx.icon('info') + '豚豚推测的：' + guessed.join('、') + '，不对就点「修改条件」</div>' : '';
     var seen = d.res.seen ? '<div class="note note--blue" style="margin-top:8px">' + ctx.icon('image') + '从照片看到：' + ctx.esc(d.res.seen) + '</div>' : '';
-    var foot = seen + notes + ask +
+    var foot = seen + ask +
       '<label class="check" style="margin-top:10px"><span class="check__box check__box--on">' + ctx.icon('check') + '</span>超出预算时不自动加价 · 先问我</label>' +
       '<div class="note note--blue" style="margin-top:10px">' + ctx.icon('info') + '目前尚未发布，等你确认后再找同学</div>' +
       '<div class="btn-row" style="margin-top:10px;grid-template-columns:1.4fr 1fr"><button class="btn btn--primary btn--md" data-act="a2a:publish">确认发布需求</button><button class="btn btn--outline btn--md" data-act="a2a:edit">修改条件</button></div>';
-    var src = d.res.source || 'rule';
-    return bubbleTT(ctx, src.indexOf('saig') === 0 ? '用 SAIG 模型理解好了，先确认这些条件：' : '先确认这些条件，再找同学：', taskCard(ctx, t, { foot: foot, badge: ctx.aiTag(src) }));
+    return taskCard(ctx, t, { foot: foot, badge: ctx.aiTag(d.res.source) });
   }
 
   function editSheet(ctx, st) {
@@ -230,67 +228,52 @@
         if (nt.pickup === nt.dropoff) { ctx.toast('取件和交接不能是同一个地点', 'error'); return false; }
         nt.deadlineMin = dm; var dl = new Date(Date.now() + dm * 60000); nt.deadlineText = '今天 ' + hhmm(dl.getTime()) + ' 前';
         return nt;
-      } }).then(function (nt) { if (nt && typeof nt === 'object') { st.draft.res.task = nt; st.draft.res.missing = []; ctx.rerender(); } });
+      } }).then(function (nt) { if (nt && typeof nt === 'object') { st.draft.res.task = nt; st.draft.res.guessed = []; ctx.rerender(); } });
   }
 
-  // 不像任务的话（打招呼、闲聊、问豚豚问题）→ 豚豚按性格聊天；像任务的 → 任务卡
-  var TASK_WORDS = /帮|带|取|买|送|拿|跑腿|代|快递|外卖|打印|辅导|讲题|包裹|驿站/;
-  function looksLikeChat(text, now) {
-    var r = window.TTParse.parse(text, now);
-    if (!r || !r.ok) return true;
-    var miss = r.missing || [];
-    return ['kind', 'time', 'fee', 'dropoff'].every(function (k) { return miss.indexOf(k) >= 0; }) && !TASK_WORDS.test(text);
+  // 主人说的每一句话（可附一张照片）都交给 SAIG 模型理解：发任务 / 先问主人 / 闲聊，全由模型判断并按性格回话。
+  // 没有规则兜底：模型没配置、没连上或两次都没答好时，如实告诉主人原因，可以重试。
+  function deadlineText(now, min) {
+    var at = new Date(now + min * 60000), day = new Date(now);
+    var same = at.getFullYear() === day.getFullYear() && at.getMonth() === day.getMonth() && at.getDate() === day.getDate();
+    return (same ? '今天 ' : '明天 ') + hhmm(at.getTime()) + ' 前';
   }
-  var CHAT_HINT = '没太听懂，可以说说要带什么、送到哪、几点前吗？';
-  var GREET = /^(你好|您好|嗨|哈喽|哈啰|在吗|在不在|早上好|上午好|中午好|下午好|晚上好|早|hi|hello|hey)[呀啊哇哦～~!！。，,\s]*$/i;
-  // 模型用不上时的模板话（标「规则模板」，并说明为什么没用上模型）
-  function ruleReply(text) {
-    return GREET.test(text) ? '你好呀～我是豚豚。想找人带饭、取快递，直接告诉我要什么、送到哪、几点前就行。' : CHAT_HINT;
+  function history(st) {
+    var h = [];
+    (st.talk || []).forEach(function (x) { if (x.a) h.push({ role: 'user', content: x.q || '（发了一张照片）' }, { role: 'assistant', content: x.a }); });
+    return h.slice(-6);
   }
-  function chatTurn(ctx, st, text) {
-    var turn = { q: text, a: null, source: null, at: Date.now() };
-    st.talk = (st.talk || []).concat([turn]).slice(-6);
+  function ask(ctx, st, turn) {
+    turn.a = null; turn.off = false; turn.why = '';
     ctx.rerender();
-    if (!aiOn()) { turn.a = ruleReply(text); turn.source = 'rule'; turn.why = hub().aiWhyNot(); ctx.rerender(); return; }
-    var Pv = window.TTPrivacy, scrub = function (s) { try { return Pv && Pv.scrubFor ? Pv.scrubFor(me(), s) : s; } catch (e) { return s; } };
-    var msgs = [];
-    st.talk.slice(-4, -1).forEach(function (x) { if (x.a) msgs.push({ role: 'user', content: scrub(x.q) }, { role: 'assistant', content: x.a }); });
-    msgs.push({ role: 'user', content: scrub(text) });
-    hub().chat(msgs, myPersona()).then(function (reply) {
-      turn.a = reply || ruleReply(text); turn.source = reply ? 'saig' : 'rule';
-      if (!reply) turn.why = hub().aiWhyNot();
+    if (!aiOn()) { turn.off = true; turn.why = hub().aiWhyNot() || '模型暂时不可用'; ctx.rerender(); return; }
+    var draft = st.draft && st.draft.res ? st.draft.res.task : null, now = Date.now();
+    hub().understand({ text: turn.q, image: turn.photo, history: history(st), draft: draft, persona: myPersona(), now: now }).then(function (r) {
+      if (!r || !r.reply) { turn.off = true; turn.why = hub().aiWhyNot() || '模型暂时不可用'; ctx.rerender(); return; }
+      turn.a = r.reply; turn.source = 'saig:' + (r.model || ''); turn.intent = r.intent;
+      if (r.intent === 'task' && r.task) {
+        var t = r.task; t.deadlineText = deadlineText(now, t.deadlineMin); t.note = '';
+        st.draft = { turn: turn, text: turn.q, photo: turn.photo, at: turn.at, res: { ok: true, task: t, guessed: r.guessed || [], seen: r.seen || '', source: turn.source } };
+      }
       ctx.rerender();
     });
   }
-  function parseWithPhoto(text, photo, now) {
-    var P = window.TTParse;
-    return hub().aiCall('/api/ai/task-card-image', { text: text, image: photo, now: now }).then(function (r) {
-      if (r && r.task) {
-        var t = P.normalize(r.task, now, text);
-        if (t) return { ok: true, task: t, missing: [], notes: r.notes || [], seen: r.seen || '', source: 'saig:' + (r.model || '') };
-      }
-      if (!text) return { ok: false, error: '照片暂时没看懂，可以用一句话说说要带什么、送到哪吗？' };
-      return hub().parse(text).then(function (res) { if (res && res.ok) res.notes = (res.notes || []).concat(['照片暂时没看懂，先按文字理解']); return res; });
-    });
-  }
   function sendText(ctx, text, photo) {
-    var st = ctx.stateOf('tt'), now = Date.now();
+    var st = ctx.stateOf('tt');
     text = String(text || '').trim();
     photo = photo || null;
     if (!text && !photo) return;
-    if (!photo && looksLikeChat(text, now)) return chatTurn(ctx, st, text);
-    var d = st.draft = { text: text, photo: photo, res: null, at: now };
-    ctx.rerender();
-    (photo ? parseWithPhoto(text, photo, now) : hub().parse(text)).then(function (res) {
-      if (st.draft !== d) return;
-      if (res && !res.ok && !photo) { st.draft = null; chatTurn(ctx, st, text); return; }
-      d.res = res; ctx.rerender();
-    });
+    var turn = { q: text, photo: photo, a: null, source: null, at: Date.now() };
+    st.talk = (st.talk || []).concat([turn]).slice(-8);
+    ask(ctx, st, turn);
   }
-  function talkHTML(ctx, turn) {
-    var reply = turn.a == null ? bubbleHTML(ctx, ctx.aiThinking(), '', ' data-talk="wait"')
-      : bubbleHTML(ctx, ctx.esc(turn.a) + '<span class="aa-ai">' + (turn.source === 'saig' ? ctx.aiTag('saig', 'SAIG') : ctx.aiTag('rule') + (turn.why ? '<small class="aa-ai__why">' + ctx.esc(turn.why) + '</small>' : '')) + '</span>', '', ' data-talk="' + turn.source + '"');
-    return bubbleMe(ctx, turn.q) + reply;
+  function talkHTML(ctx, st, turn) {
+    var mine = bubbleMe(ctx, turn.q, turn.photo);
+    if (turn.off) return mine + bubbleHTML(ctx, ctx.esc('这句话要交给 SAIG 模型理解，但' + turn.why + '。') + '<button class="btn btn--outline btn--sm aa-retry" data-act="a2a:retry" data-at="' + turn.at + '">' + ctx.icon('refresh', 'mini') + '再试一次</button>', '', ' data-talk="off"');
+    if (turn.a == null) return mine + bubbleHTML(ctx, ctx.aiThinking(turn.photo ? '豚豚在看照片理解…' : '豚豚在用 SAIG 理解…'), '', ' data-talk="wait"');
+    var tag = '<span class="aa-ai">' + ctx.aiTag(turn.source, 'SAIG') + '</span>';
+    var card = st.draft && st.draft.turn === turn ? draftCard(ctx, st) : turn.published ? '<div class="aa-sys">' + ctx.icon('check', 'mini') + '<span>这张任务卡已发布</span></div>' : '';
+    return mine + bubbleHTML(ctx, ctx.esc(turn.a) + tag, card, ' data-talk="saig" data-intent="' + (turn.intent || '') + '"');
   }
   // 照片：压到 1024px 内的 JPEG（data URL），只在本页内存里，发单时不带上
   function readPhoto(file) {
@@ -329,8 +312,7 @@
       if (older.length) html += '<div class="aa-older">' + older.map(function (th) { return '<button data-act="go" data-to="/t/' + th.id + '">' + ctx.esc(th.task.title) + ' · ' + A.statusOf(th).label + ' · ' + hhmm(th.createdAt) + '</button>'; }).join('') + '</div>';
       // 互助单、和豚豚的闲聊、待确认的任务卡按开始时间排在同一条对话里
       var flow = shown.map(function (th) { return { at: th.createdAt, html: threadChat(ctx, th) }; })
-        .concat((st.talk || []).map(function (x) { return { at: x.at, html: talkHTML(ctx, x) }; }));
-      if (st.draft) flow.push({ at: st.draft.at || Date.now(), html: bubbleMe(ctx, st.draft.text, st.draft.photo) + draftCard(ctx, st) });
+        .concat((st.talk || []).map(function (x) { return { at: x.at, html: talkHTML(ctx, st, x) }; }));
       html += '<div class="chat aa-chat">' + flow.sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.html; }).join('') + '</div>';
       if (!ths.length && !st.draft) {
         html += '<div class="aa-examples"><div class="hint">' + ctx.icon('sparkle') + '一句话说清：要什么、送到哪、几点前、给多少积分</div>' +
@@ -361,6 +343,11 @@
     },
     actions: {
       'a2a:example': function (ctx, el) { sendText(ctx, el.getAttribute('data-text')); },
+      'a2a:retry': function (ctx, el) {
+        var st = ctx.stateOf('tt'), at = Number(el.getAttribute('data-at'));
+        var turn = (st.talk || []).filter(function (x) { return x.at === at; })[0];
+        if (turn) ask(ctx, st, turn);
+      },
       'a2a:mic': function (ctx) { ctx.toast('语音输入为示意，请直接打字～'); },
       'a2a:photo-x': function (ctx) { ctx.stateOf('tt').photo = null; ctx.rerender(); },
       'a2a:edit': function (ctx) { editSheet(ctx, ctx.stateOf('tt')); },
@@ -370,6 +357,7 @@
         el.disabled = true;
         hub().publish(t).then(function (r) {
           if (!r || !r.ok) { el.disabled = false; ctx.toast((r && r.error) || '发布失败', 'error'); return; }
+          if (st.draft.turn) st.draft.turn.published = true;
           st.draft = null; ctx.toast('已发布，豚豚去找同学啦', 'ok'); ctx.rerender();
         });
       }
@@ -752,10 +740,14 @@
         var who = pool[Math.floor(Math.random() * pool.length)];
         var r = rulesOf(ctx), kind = r.kinds[0] || '快递';
         var ex = { '带饭': window.TTParse.EXAMPLES[0], '快递': window.TTParse.EXAMPLES[1], '代取': window.TTParse.EXAMPLES[2], '辅导': '晚上来图书馆帮我讲两道高数题，一小时内，给10积分' }[kind];
-        var res = window.TTParse.parse(ex, Date.now());
-        var t = res.task; t.invite = [mine]; t.fee = Math.max(t.fee, r.minFee); t.text = ex;
-        hub().simulate ? hub().simulate(who.id, t) : null;
-        ctx.toast(who.name + '的豚豚发来了邀约', 'ok');
+        if (!aiOn()) { ctx.toast('模拟同学发单要用 SAIG 模型理解这句话，' + (hub().aiWhyNot() || '模型暂时不可用'), 'error'); return; }
+        ctx.toast(who.name + '在对自己的豚豚说：「' + ex + '」', 'info');
+        hub().understand({ text: ex, owner: who.id, persona: (W.get(who.id) || {}).persona }).then(function (u) {
+          if (!u || u.intent !== 'task' || !u.task) { ctx.toast(who.name + '的豚豚这次没理解好，再点一次试试', 'error'); return; }
+          var t = u.task, now = Date.now(); t.deadlineText = deadlineText(now, t.deadlineMin); t.invite = [mine]; t.fee = Math.max(t.fee, Math.min(r.minFee, 50 - (t.budget || 0))); t.text = ex;
+          if (hub().simulate) hub().simulate(who.id, t);
+          ctx.toast(who.name + '的豚豚发来了邀约', 'ok');
+        });
       }
     }
   });

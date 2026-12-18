@@ -12,6 +12,7 @@ const { createHubStore } = require('../server/db/hubstore');
 const { hashPassword, verifyPassword } = require('../server/auth');
 const A = require('../src/core/a2a.js');
 const P = require('../src/core/parse.js');
+const { exampleTask } = require('./example-task.js');
 
 const ADMIN_PW = 'tuntun-admin-2026'; // 演示模式默认管理员密码（README 有写）
 const FAST = { offerGap: 5, offerDelay: 10, npcThink: [10, 20], npcYield: 0, nego: 10, nextRound: 10, npcProgress: [30, 60], npcReceive: 20, npcRate: 20 };
@@ -50,7 +51,7 @@ async function call(base, p, { body, cookie, method } = {}) {
   return { status: r.status, json, cookie: sc ? sc.split(';')[0] : null, setCookie: sc };
 }
 const login = async (base, id, password, admin) => (await call(base, '/api/auth/login', { body: { id, password, admin } })).cookie;
-const task = (i = 0) => P.parse(P.EXAMPLES[i], Date.now()).task;
+const task = (i = 0) => exampleTask(i);
 async function register(base, extra = {}) {
   const id = extra.id || uid('stu');
   const r = await call(base, '/api/auth/register', { body: Object.assign({ name: '小满', id, password: 'abc12345', building: '北区 1 栋', persona: 'lively', agree: true }, extra) });
@@ -85,7 +86,7 @@ test('引擎状态 ⇄ 数据库：跑完一整单后存进去、读出来完全
   const store = createHubStore(db);
   const T0 = new Date('2026-12-18T16:00:00+08:00').getTime();
   const hub = A.createHub({ seed: 'persist', isHuman: () => false });
-  const r = hub.publish('xiaohe', P.parse(P.EXAMPLES[0], T0).task, T0);
+  const r = hub.publish('xiaohe', exampleTask(0, T0), T0);
   assert.equal(r.ok, true);
   let now = T0;
   for (let i = 0; i < 4000 && hub.state.threads[r.thread.id].status !== 'closed'; i++) { now += 500; hub.tick(now); }
@@ -387,7 +388,7 @@ test('持久化写入失败整体回滚，之后能自动补写完整（缓存�
   const store = createHubStore(db);
   const T0 = new Date('2026-12-18T16:00:00+08:00').getTime();
   const hub = A.createHub({ seed: 'rollback', isHuman: () => false });
-  const r = hub.publish('xiaohe', P.parse(P.EXAMPLES[0], T0).task, T0);
+  const r = hub.publish('xiaohe', exampleTask(0, T0), T0);
   let now = T0;
   for (let i = 0; i < 4000 && !hub.state.ledger.length; i++) { now += 500; hub.tick(now); }
   assert.ok(hub.state.ledger.length > 0, '已经冻结');

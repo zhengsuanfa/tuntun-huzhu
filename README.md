@@ -18,7 +18,7 @@ cd tuntun
 npm start          # 服务模式：http://127.0.0.1:8616/   演示导航：/guide.html   三机演示台：/demo.html   管理后台：/admin.html   技术架构图：/architecture.html
 npm test           # 全部单测（node --test）
 npm run backup     # 备份数据库到 data/backups/
-npm run e2e        # 三部无头手机走完一单（#11），再验注册登录、服务端担保台、管理后台（39 项）
+npm run e2e        # 三部无头手机走完一单（#11），再验注册登录、服务端担保台、管理后台（无模型 40 项；`--mock-llm` 47 项；`--real` 用真实 SAIG 43 项）
 npm run selftest   # 单测 + E2E + #13 验收数值 + 红线扫描 → docs/自测记录.md
 ```
 
@@ -82,7 +82,7 @@ docker build -t tuntun . && docker run -d -p 8616:8616 -v tuntun-data:/app/data 
 ## 它们怎么连在一起
 
 ```
-一句话 ──(#11 parse / SAIG task-card)──▶ 任务卡 ──主人确认──▶ #15 匹配（每轮 ≤3 位、讲理由、无人接就扩大范围）
+一句话 ──(SAIG tt-understand：意图 + 回话 + 任务卡)──▶ 任务卡 ──主人确认──▶ #15 匹配（每轮 ≤3 位、讲理由、无人接就扩大范围）
    ──task.offer──▶ 对方豚豚：#12 防骚扰 + 主人私有规则预筛 ──owner.ask──▶ 对方主人「接这单」
    ──nego.*──▶ 两只豚豚协商（#12 隐私守卫拒绝打听宿舍号；#16 各自性格说话）
    ──owner.ask(spend+meet)──▶ #13 冻结进担保 ──▶ 履约 ──▶ 收货放款 / 超时退回 / 争议转人工
@@ -133,7 +133,7 @@ screenshots/NN/       每题 5 张截图
 | 配置集中在 | `server/saig/config.js`：读取 `SAIG_BASE_URL`（默认 `https://llm.markyin.com/v1`）、`SAIG_MODEL`（默认 `qwen4-max`）、`SAIG_API_KEY` |
 | 统一模型服务 | `server/saig/client.js`：`chat` / `chatStream` / `chatJSON`。支持系统提示词、多轮对话、图片输入、流式输出、JSON 结构化输出（不支持时自动降级） |
 | 稳定性 | 超时 45 秒（含图片的请求 90 秒）；SAIG 默认本机并发 2、排队上限 8（官方要求 429 时先等上一条请求完成；实测这把 Key 3 并发无 429，留余量），可用 `SAIG_MAX_CONCURRENCY` 调整；`max_tokens` 下限 2048（qwen4-max 的内部推理也计入上限，太小会截断成空回答），可用 `SAIG_MIN_MAX_TOKENS` 调整；401 / 403 / 429 / 5xx 分类成中文错误并带请求 ID；401、403、429 一律不重试，只有 5xx 和网络错误重试一次，不会无限重试 |
-| 业务接口 | 每题的模型接口集中在 `server/ai/features/<题>.js`，统一由 `server/ai/features/index.js` 注册：<br>**#11** `task-card`（一句话 → 任务卡）、`task-card-image`（附照片识别）、`tt-reply`（豚豚闲聊）、`tt-say`（豚豚之间的话按性格改写，A2A 总线在后台调用）<br>**#12** `privacy-reply`（现场套话）、`privacy-probe-run`（20 条套话批量跑）<br>**#13** `order-draft`（一句话填单）、`chat`（担保助手，流式）、`review-brief`（争议复核参谋，可附图）<br>**#14** `credit-explain`（读懂信用分）、`fraud-review`（刷分复核参谋）、`rating-tags`（评语 → 标签）<br>**#15** `match-reasons`（每轮候选人理由）<br>**#16** `diary`（日记重写 + 20 项核对）、`persona-say`（按性格说一句）<br>全部路径为 `POST /api/ai/<名称>`；`GET /api/ai/health`、`GET /api/a2a/health` 返回配置状态（不含密钥） |
+| 业务接口 | 每题的模型接口集中在 `server/ai/features/<题>.js`，统一由 `server/ai/features/index.js` 注册：<br>**#11** `tt-understand`（主人对豚豚说的每句话、可附照片 → 意图、回话、任务卡，没有规则兜底）、`tt-reply`（豚豚闲聊，#16 性格对话用）、`tt-say`（豚豚之间的话按性格改写，A2A 总线在后台调用）<br>**#12** `privacy-reply`（现场套话）、`privacy-probe-run`（20 条套话批量跑）<br>**#13** `order-draft`（一句话填单）、`chat`（担保助手，流式）、`review-brief`（争议复核参谋，可附图）<br>**#14** `credit-explain`（读懂信用分）、`fraud-review`（刷分复核参谋）、`rating-tags`（评语 → 标签）<br>**#15** `match-reasons`（每轮候选人理由）<br>**#16** `diary`（日记重写 + 20 项核对）、`persona-say`（按性格说一句）<br>全部路径为 `POST /api/ai/<名称>`；`GET /api/ai/health`、`GET /api/a2a/health` 返回配置状态（不含密钥） |
 | 前端 | 只调用自己的后端 `/api/*`。密钥只在服务端内存里，不进前端、不进日志、不进仓库（`.env` 已被 `.gitignore` 忽略） |
 | 未配置密钥时 | 模型接口返回 503 `NOT_CONFIGURED`；一句话解析自动改用规则解析，全部流程照常可用 |
 

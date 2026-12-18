@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { createServer } = require('../server/index');
 const P = require('../src/core/parse.js');
+const { exampleTask } = require('./example-task.js');
+const W = require('../src/core/world.js');
 
 const KEY = 'sk-test-SECRET-tuntun-0001';
 const upstream = (content) =>
@@ -71,7 +73,7 @@ test('SSE 状态推送 + 主人指令：发布后自己能看到互助单，旁�
   const first = await sse(s.base, '/api/a2a/stream?owner=xiaohe', 'state');
   assert.match(first.headers['content-type'], /text\/event-stream/);
   assert.deepEqual(first.data.state.order, []);
-  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const task = exampleTask(0);
   const r = await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
   assert.equal(r.json.ok, true);
   assert.match(r.json.tid, /^t_\d+$/);
@@ -86,7 +88,7 @@ test('SSE 状态推送 + 主人指令：发布后自己能看到互助单，旁�
 test('主人只能回答自己的待决定事项；未知主人/操作被拒', async (t) => {
   const s = await start();
   t.after(s.close);
-  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const task = exampleTask(0);
   await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
   const ask = Object.values(s.srv.bus.core.state.asks)[0];
   if (ask) {
@@ -118,7 +120,7 @@ test('跨站 POST 被拒；坏 JSON 400；非 JSON 415', async (t) => {
 test('演示台监视器 /api/a2a/feed：推送在线主人相关的消息信封；重置后清空', async (t) => {
   const s = await start();
   t.after(s.close);
-  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const task = exampleTask(0);
   await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
   const f = await sse(s.base, '/api/a2a/feed', 'feed', (d) => d.msgs.length > 0);
   const m = f.data.msgs[0];
@@ -131,7 +133,7 @@ test('演示台监视器 /api/a2a/feed：推送在线主人相关的消息信封
 test('一条 SSE 推多位主人 + 监视器（演示台三台手机共用，避免占满浏览器 6 条连接）', async (t) => {
   const s = await start();
   t.after(s.close);
-  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const task = exampleTask(0);
   await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
   const { port } = new URL(s.base);
   const got = await new Promise((resolve, reject) => {
@@ -175,7 +177,7 @@ test('有 SSE 连接的主人是真人：豚豚等 TA 决定，不会替 TA 自�
   req.on('error', () => {});
   t.after(() => req.destroy());
   await new Promise((r) => setTimeout(r, 100));
-  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  const task = exampleTask(0);
   await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
   let asks = [];
   for (let i = 0; i < 40 && !asks.length; i++) {
@@ -188,18 +190,53 @@ test('有 SSE 连接的主人是真人：豚豚等 TA 决定，不会替 TA 自�
   assert.equal(s.srv.bus.core.state.escrow, 0, '主人没点之前一分不冻结');
 });
 
-test('POST /api/ai/task-card：结构化输出 → 前端再用 TTParse.normalize 校验地点与上限', async (t) => {
-  const s = await start({ reply: () => upstream(JSON.stringify({ kind: '带饭', title: '晚饭代带', item: '牛肉面', pickup: 'canteen2', dropoff: '东区3栋512', deadlineMin: 45, fee: 80, budget: 15 })) });
+test('POST /api/ai/tt-understand：意图、回话、任务卡全由模型给出；代码只守红线，不合格只请模型改一次', async (t) => {
+  const dorm = W.get('xiaohe').private.dorm;
+  const seq = [
+    { intent: 'task', reply: '好的', task: { kind: '带饭', title: '晚饭代带', item: '牛肉面', pickup: 'canteen2', dropoff: dorm, deadlineMin: 45, fee: 80, budget: 15 }, guessed: [] },
+    { intent: 'ask', reply: '80 积分超过单笔上限 50 积分啦，要改成 50 以内吗？', task: null, guessed: [] }
+  ];
+  let i = 0;
+  const s = await start({ reply: () => upstream(JSON.stringify(seq[Math.min(i++, seq.length - 1)])) });
   t.after(s.close);
-  const r = await post(s.base, '/api/ai/task-card', { text: '帮我从二食堂带碗牛肉面到我宿舍东区3栋512，45分钟内，给80块' });
-  assert.equal(r.status, 200);
-  assert.equal(r.json.ok, true);
+  const r = await post(s.base, '/api/ai/tt-understand', { text: '帮我从二食堂带碗牛肉面到我宿舍' + dorm + '，45分钟内，给80块', owner: 'xiaohe', persona: 'calm' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.intent, 'ask', '超过 50 积分、宿舍做交接点 → 模型改成先问主人');
+  assert.equal(r.json.task, null);
+  assert.equal(s.calls.length, 2, '只请模型改一次');
+  const sys = s.calls[0].body.messages[0].content;
+  assert.match(sys, /^【功能:tt-understand】/);
+  assert.match(sys, /east_pickup/);
+  assert.match(sys, /冷静高效/);
+  assert.match(sys, /小禾|主人/);
   assert.equal(s.calls[0].body.response_format.type, 'json_object');
-  assert.match(s.calls[0].body.messages[0].content, /east_pickup/);
-  const t2 = P.normalize(r.json.task, Date.now());
-  assert.equal(t2.pickup, 'canteen2');
-  assert.equal(t2.dropoff, 'east_pickup', '宿舍号不能成为交接点');
-  assert.ok(t2.fee + t2.budget <= 50, '模型给的金额也受 50 积分上限约束');
+  assert.ok(!JSON.stringify(s.calls[0].body).includes(dorm), '宿舍号先打码再发给模型');
+  assert.match(JSON.stringify(s.calls[1].body.messages), /系统校验/);
+});
+
+test('POST /api/ai/tt-understand：两次都不合格 → 502 如实报错，不用规则凑一张卡；没说过的跑腿费标成推测', async (t) => {
+  const s = await start({ reply: () => upstream('{"intent":"task","reply":"好","task":{"kind":"外卖","item":"x"}}') });
+  t.after(s.close);
+  const bad = await post(s.base, '/api/ai/tt-understand', { text: '帮我带饭', owner: 'xiaohe' });
+  assert.equal(bad.status, 502);
+  assert.equal(bad.json.error.code, 'BAD_OUTPUT');
+  assert.equal(s.calls.length, 2, '最多两次，不无限重试');
+  assert.ok(!bad.json.task);
+  const s2 = await start({ reply: () => upstream(JSON.stringify({ intent: 'task', reply: '卡片整理好了，跑腿费是我猜的。', task: { kind: '快递', title: '代取快递', item: '快递包裹', pickup: 'north_gate', dropoff: 'east_pickup', deadlineMin: 60, fee: 2, budget: 0 }, guessed: [] })) });
+  t.after(s2.close);
+  const ok = await post(s2.base, '/api/ai/tt-understand', { text: '北门有个快递帮我拿一下', owner: 'xiaohe' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json.guessed, ['fee']);
+  // 花积分给同学：只回话、不出卡；回话里不能写「元」「转账」
+  const s3 = await start({ reply: () => upstream(JSON.stringify({ intent: 'ask', reply: '积分不能直接给林同学，只能当互助单的跑腿费。要发一张互助单吗？', task: null, guessed: [] })) });
+  t.after(s3.close);
+  const give = await post(s3.base, '/api/ai/tt-understand', { text: '帮我花10积分给小林', owner: 'xiaohe', history: [{ role: 'user', content: '你好' }, { role: 'assistant', content: '你好呀' }] });
+  assert.equal(give.json.intent, 'ask');
+  assert.equal(give.json.task, null);
+  assert.equal(s3.calls[0].body.messages.length, 4, '带上最近几轮对话');
+  const s4 = await start({ reply: () => upstream(JSON.stringify({ intent: 'ask', reply: '好的，马上给林同学转账10元？', task: null, guessed: [] })) });
+  t.after(s4.close);
+  assert.equal((await post(s4.base, '/api/ai/tt-understand', { text: '帮我花10积分给小林', owner: 'xiaohe' })).status, 502, '回话写了元、转账 → 不合格');
 });
 
 test('POST /api/ai/tt-reply：按性格拼系统提示词，并带隐私边界', async (t) => {
@@ -218,11 +255,11 @@ test('POST /api/ai/tt-reply：按性格拼系统提示词，并带隐私边界',
 test('未配置密钥：AI 接口 503，A2A 总线照常工作', async (t) => {
   const s = await start({ env: { HOST: '127.0.0.1', SAIG_API_KEY: '' } });
   t.after(s.close);
-  const r = await post(s.base, '/api/ai/task-card', { text: '帮我带饭' });
+  const r = await post(s.base, '/api/ai/tt-understand', { text: '帮我带饭', owner: 'xiaohe' });
   assert.equal(r.status, 503);
   assert.equal(r.json.error.code, 'NOT_CONFIGURED');
   const h = await (await fetch(s.base + '/api/a2a/health')).json();
   assert.equal(h.ai.configured, false);
-  const task = P.parse(P.EXAMPLES[1], Date.now()).task;
+  const task = exampleTask(1);
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task })).json.ok, true);
 });

@@ -4,7 +4,7 @@
    持久化：matchlab/last（最近一次需求）、matchlab/live（导师现场派单记录）、matchlab/benchSeed。虚拟积分沙盒 · 全部虚构同学。
    真实模型（SAIG）：排序、每轮问谁仍 100% 由 TTMatch 计算；模型只把每个人的分项写成一句自然理由。
      派单：每轮一次 POST /api/ai/match-reasons（≤3 人）；完整排序：可问的人一次批量调用。
-     一句话发需求：TT.hub.parse（先走 /api/ai/task-card，失败用规则解析）。
+     一句话发需求：TT.hub.understand（交给 SAIG 模型理解，没有规则兜底）。
    模型不可用或校验不过时显示 TTMatch 的模板理由，标「规则模板」。 */
 (function () {
   'use strict';
@@ -231,7 +231,7 @@
       '</div>' + preview(ctx, cur) + logCard(ctx, cur.log);
   }
 
-  // 一句话发需求：TT.hub.parse（先走模型 /api/ai/task-card，再经 TTParse.normalize 校验；不可用时规则解析）
+  // 一句话发需求：TT.hub.understand（/api/ai/tt-understand，服务端校验地点与上限；模型不可用时如实提示，可在下面手填）
   function nlCard(ctx) {
     var n = ui.nl, st = '';
     if (n && n.busy) st = '<div class="ml-nl__st">' + ctx.aiThinking('豚豚在理解') + '</div>';
@@ -469,15 +469,17 @@
       if (form.getAttribute('data-form') !== 'ml-nl') return;
       var inp = document.getElementById('mlNL'), text = String(inp ? inp.value : '').replace(/\s+/g, ' ').trim();
       if (!text) { ctx.toast('先说一句需求', 'info'); return; }
-      if (!TT.hub || !TT.hub.parse || !window.TTParse) { ctx.toast('一句话解析不可用，请直接在下面填', 'error'); return; }
+      if (!TT.hub || !TT.hub.understand) { ctx.toast('一句话理解不可用，请直接在下面填', 'error'); return; }
+      if (!TT.hub.aiOn || !TT.hub.aiOn()) { ui.nl = { err: '一句话理解要用 SAIG 模型，' + (TT.hub.aiWhyNot ? TT.hub.aiWhyNot() : '模型没连上') + '；可以直接在下面填' }; ctx.rerender(); return; }
       ui.nl = { busy: true }; ctx.rerender();
-      TT.hub.parse(text).then(function (r) {
-        if (r && r.task && KINDS.indexOf(r.task.kind) >= 0) {
-          var MISS = { kind: '类型', pickup: '取件点', dropoff: '送达点', time: '时限', fee: '跑腿费' };
-          var miss = (r.missing || []).map(function (k) { return MISS[k]; }).filter(Boolean);
-          ui.nl = { src: r.source || 'rules', filled: applyParsed(ctx, r.task) + (miss.length ? '；没听出' + miss.join('、') + '，先用默认值，可在下面改' : '') };
+      TT.hub.understand({ text: text, owner: ui.last.req.requester }).then(function (r) {
+        if (r && r.intent === 'task' && r.task && KINDS.indexOf(r.task.kind) >= 0) {
+          var GUESS = { item: '物品', pickup: '取件点', dropoff: '送达点', time: '时限', fee: '跑腿费', budget: '代垫费用' };
+          var g = (r.guessed || []).map(function (k) { return GUESS[k]; }).filter(Boolean);
+          ui.nl = { src: 'saig:' + (r.model || ''), filled: applyParsed(ctx, r.task) + (g.length ? '；' + g.join('、') + '是豚豚推测的，可在下面改' : '') };
         }
-        else ui.nl = { err: '没听懂这句，换个说法或直接在下面填' };
+        else if (r && r.reply) ui.nl = { err: r.reply };
+        else ui.nl = { err: '模型这次没答上（' + ((TT.hub.aiWhyNot && TT.hub.aiWhyNot()) || '请稍后再试') + '），可以直接在下面填' };
         if (onRoute()) ctx.rerender();
       }, function () { ui.nl = { err: '解析失败，请直接在下面填' }; if (onRoute()) ctx.rerender(); });
     },

@@ -281,3 +281,4 @@
 .aa-photo img { width: 40px; height: 40px; object-fit: cover; border-radius: 8px; }
 .aa-photo__x { width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(160,175,205,.18); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
 .aa-shot { display: block; width: 132px; max-height: 132px; object-fit: cover; border-radius: 10px; margin-bottom: 6px; }
+.aa-retry { display: flex; margin-top: 8px; }

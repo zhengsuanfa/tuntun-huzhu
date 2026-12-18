@@ -117,7 +117,7 @@
   var DETAIL_KEY = { reason: '原因', note: '说明', result: '结果', decision: '裁决', admin: '后台登录', status: '状态码', building: '楼栋', simulate: '系统模拟', sizeBytes: '大小', scope: '范围', round: '轮次', perOrder: '单笔上限', daily: '每日上限' };
   var DETAIL_VAL = { release: '放款', refund: '退回', a2a: '互助单与账本', escrow: '#13 担保台', all: '全部演示数据' };
   var SCOPE = { a2a: '互助单与账本', escrow: '#13 担保台', all: '全部演示数据' };
-  var AI_PATH = { '/api/ai/task-card': '一句话 → 任务卡', '/api/ai/tt-reply': '豚豚闲聊回复', '/api/ai/chat': '通用对话', '/api/ai/order-draft': '#13 下单草稿', '/api/ai/review-brief': '#13 复核摘要' };
+  var AI_PATH = { '/api/ai/tt-understand': '豚豚理解主人的话', '/api/ai/tt-reply': '豚豚闲聊回复', '/api/ai/chat': '通用对话', '/api/ai/order-draft': '#13 下单草稿', '/api/ai/review-brief': '#13 复核摘要' };
   var AI_ERR = { NOT_CONFIGURED: '未配置', RATE_LIMITED: '被限流', QUEUE_FULL: '排队已满', TIMEOUT: '超时', UPSTREAM_ERROR: '上游出错', BAD_OUTPUT: '输出不合格', INVALID_INPUT: '参数不对', NOT_FOUND: '接口不存在', FORBIDDEN_ORIGIN: '来源不允许', AUTH_REQUIRED: '未登录' };
   var TTSAY = [
     ['calls', '模型调用'], ['done', '已改写'], ['unchanged', '原样保留'], ['rejected', '校验未过'], ['failed', '调用失败'],

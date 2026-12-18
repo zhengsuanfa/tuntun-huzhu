@@ -71,7 +71,8 @@
     code: '<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 4.5l-3 15"/>',
     pulse: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
     phoneOff: '<path d="M3 3l18 18"/><path d="M8.6 5.1 7.2 3.7a1.5 1.5 0 0 0-2.1 0L3.8 5c-.9.9-1 2.3-.3 3.4a28 28 0 0 0 3.5 4.6M11 13c1.1 1.1 2.3 2.1 3.6 3"/>',
-    home2: '<path d="M4 20V10l8-6 8 6v10h-5.5v-6h-5v6z"/>'
+    home2: '<path d="M4 20V10l8-6 8 6v10h-5.5v-6h-5v6z"/>',
+    refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4v4.5H15"/>'
   };
   function icon(name, cls) {
     var p = P[name] || P.info;

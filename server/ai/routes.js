@@ -47,20 +47,6 @@ const DISCLAIMER = 'AI 建议仅供人工复核员参考，最终裁决须由人
 /* ---------- 豚豚（#11/#16）：一句话 -> 任务卡、按性格说话 ---------- */
 const W = require('../../src/core/world.js');
 const PLACE_LIST = Object.keys(W.PLACES).map((id) => `${id}=${W.PLACES[id].name}`).join('；');
-const TASK_SYSTEM = [
-  '【功能:task-card】',
-  '你是校园互助小程序里的豚豚，只负责把主人的一句话整理成互助任务卡；你不会也不能发布任务、花积分或联系任何人。',
-  '只输出一个 JSON 对象，不要输出其他文字，格式：',
-  '{"kind": "带饭|快递|代取|辅导 之一", "title": "≤8 字的任务名，如 晚饭代带", "item": "≤12 字的具体物品/餐品", "pickup": "取件地点 id", "dropoff": "交接地点 id", "deadlineMin": 从现在起多少分钟内完成（整数）, "fee": 跑腿费（数字，单位积分）, "budget": 代垫费用（数字，单位积分，没有就 0）}',
-  `地点只能从下列 id 中选（左边是 id，右边是名称）：${PLACE_LIST}。`,
-  '交接地点只能是公共地点（east_pickup、west_pickup、north_gate、south_gate、library、teach_a、gym 之一），绝不能是宿舍门口或宿舍号。',
-  '用户说“元/块/块钱”也按积分理解；本系统只有虚拟积分，不涉及真实资金。没提到的字段按常见情况合理填写，不要编造用户没说的物品。'
-].join('\n');
-// 模型不知道现在几点：把当前北京时间写进提示词，deadlineMin 才算得对（前端 normalize 仍以主人原话为准）
-function nowLine(now) {
-  const hm = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(now));
-  return `现在是北京时间 ${hm}。deadlineMin = 主人说的截止时刻距现在的分钟数（如现在 14:00、主人说「六点半前」就是 270）；主人没说时间就填 60。`;
-}
 const PERSONA_STYLE = {
   gentle: '温柔细心：语气柔和，常用“呀、呢、～”，会体贴地多问一句，句子不长。',
   lively: '元气活泼：热情有活力，常用“！”“冲呀”“好嘞”，偶尔用叠词，节奏轻快。',
@@ -373,21 +359,6 @@ function createApiHandler({ client, config, allowedOrigins = [], log = console.l
     sendJSON(res, 200, { ok: true, brief: out.data, disclaimer: DISCLAIMER, model: out.model, requestId: out.requestId });
   }
 
-  async function taskCard({ res, body, signal }) {
-    const text = oneLine(body.text);
-    if (!text) throw bad('请先说一句需求。');
-    if (text.length > 120) throw bad('需求不能超过 120 字。');
-    const now = Number(body.now) > 1e11 ? Number(body.now) : Date.now();
-    const out = await client.chatJSON({ system: TASK_SYSTEM + '\n' + nowLine(now), messages: [{ role: 'user', content: text }], temperature: 0, maxTokens: 300, signal });
-    const d = out.data || {};
-    const task = {
-      kind: str(d.kind), title: oneLine(d.title).slice(0, 12), item: oneLine(d.item).slice(0, 16),
-      pickup: str(d.pickup), dropoff: str(d.dropoff),
-      deadlineMin: Number(d.deadlineMin) || null, fee: Number(d.fee) || null, budget: Number(d.budget) || 0
-    };
-    sendJSON(res, 200, { ok: true, task, model: out.model, requestId: out.requestId });
-  }
-
   async function ttReply({ res, body, signal }) {
     const messages = normalizeMessages(body.messages);
     const out = await client.chat({ messages, system: ttSystem(str(body.persona), str(body.owner)), temperature: 0.7, maxTokens: 200, signal });
@@ -397,7 +368,6 @@ function createApiHandler({ client, config, allowedOrigins = [], log = console.l
 
   const ROUTES = {
     ...require('./features')({ client, config, kit: require('./kit'), sendJSON, log }),
-    '/api/ai/task-card': { POST: taskCard },
     '/api/ai/tt-reply': { POST: ttReply },
     '/api/ai/health': { GET: health },
     '/api/ai/chat': { POST: chat },
@@ -450,4 +420,4 @@ function createApiHandler({ client, config, allowedOrigins = [], log = console.l
   };
 }
 
-module.exports = { createApiHandler, TASK_SYSTEM, nowLine, ttSystem, normalizeDraft, normalizeBrief, normalizeMessages, buildSystem, checkImage, toCents, LIMITS, DEFAULT_SYSTEM };
+module.exports = { createApiHandler, ttSystem, normalizeDraft, normalizeBrief, normalizeMessages, buildSystem, checkImage, toCents, LIMITS, DEFAULT_SYSTEM };

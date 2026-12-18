@@ -11,6 +11,7 @@ const { getProviderConfig } = require('../server/saig/config');
 const Say = require('../server/ai/features/a2a.js');
 const A = require('../src/core/a2a.js');
 const P = require('../src/core/parse.js');
+const { exampleTask } = require('./example-task.js');
 const W = require('../src/core/world.js');
 const kit = require('../server/ai/kit.js');
 
@@ -57,7 +58,7 @@ async function start({ reply, say, timing = FAST, env = ENV } = {}) {
   };
 }
 const post = (base, p, body) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json() }));
-const publish = (s, owner = 'xiaohe', ex = 0) => post(s.base, '/api/a2a/cmd', { op: 'publish', owner, task: P.parse(P.EXAMPLES[ex], Date.now()).task });
+const publish = (s, owner = 'xiaohe', ex = 0) => post(s.base, '/api/a2a/cmd', { op: 'publish', owner, task: exampleTask(ex) });
 async function waitFor(fn, ms = 5000, step = 25) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await sleep(step); }
@@ -110,7 +111,7 @@ test('checkSay：合格改写通过；编造/丢掉数字、写元¥块、泄露
 test('引擎模板本身干净，并能原样通过改写校验（校验不会误伤正常的话）', () => {
   const hub = A.createHub({ seed: 'tuntun-demo' });
   let t0 = Date.now();
-  hub.publish('xiaohe', P.parse(P.EXAMPLES[0], t0).task, t0);
+  hub.publish('xiaohe', exampleTask(0, t0), t0);
   for (let i = 0; i < 2000; i++) { t0 += 100; hub.tick(t0); }
   const msgs = Object.values(hub.state.threads).flatMap((th) => th.log).filter((m) => /^tt:/.test(m.from));
   assert.ok(msgs.length > 10);
@@ -212,7 +213,7 @@ test('模型改写不合格（编造数字、写元、泄露宿舍号）→ 全�
   }
 });
 
-test('未配置密钥：总线不改写，模板照常；调试接口与带图任务卡 503', async (t) => {
+test('未配置密钥：总线不改写，模板照常；调试接口与豚豚理解接口 503', async (t) => {
   const s = await start({ env: { HOST: '127.0.0.1', SAIG_API_KEY: '' }, reply: lively });
   t.after(s.close);
   await s.online('xiaohe');
@@ -226,7 +227,7 @@ test('未配置密钥：总线不改写，模板照常；调试接口与带图�
   const r = await post(s.base, '/api/ai/tt-say', { text: '已经送到东区公共取餐点啦。', persona: 'lively' });
   assert.equal(r.status, 503);
   assert.equal(r.json.error.code, 'NOT_CONFIGURED');
-  const r2 = await post(s.base, '/api/ai/task-card-image', { text: '帮我带这个', image: PNG });
+  const r2 = await post(s.base, '/api/ai/tt-understand', { text: '帮我带这个', image: PNG });
   assert.equal(r2.status, 503);
 });
 
@@ -239,7 +240,7 @@ test('共享限流器有主人自己的请求在跑 → 后台改写让位，空
   let peak = 0;
   const s = await start({
     reply: async (b) => {
-      if (featureOf(b) === 'task-card') { await gate; return completion(JSON.stringify({ kind: '带饭', title: '晚饭代带', item: '面', pickup: 'canteen1', dropoff: 'east_pickup', deadlineMin: 60, fee: 3, budget: 0 })); }
+      if (featureOf(b) === 'tt-understand') { await gate; return completion(JSON.stringify({ intent: 'task', reply: '整理好啦，你看看？', task: { kind: '带饭', title: '晚饭代带', item: '面', pickup: 'canteen1', dropoff: 'east_pickup', deadlineMin: 60, fee: 3, budget: 0 }, guessed: [] })); }
       inflight++; peak = Math.max(peak, inflight);
       await sleep(30);
       inflight--;
@@ -248,7 +249,7 @@ test('共享限流器有主人自己的请求在跑 → 后台改写让位，空
   });
   t.after(s.close);
   await s.online('xiaohe');
-  const card = post(s.base, '/api/ai/task-card', { text: '帮我带碗面' }); // 主人自己的请求占着限流器
+  const card = post(s.base, '/api/ai/tt-understand', { text: '帮我带碗面', owner: 'xiaohe' }); // 主人自己的请求占着限流器
   await waitFor(() => s.client.limiter.stats().active === 1, 2000);
   await publish(s);
   await sleep(700);
@@ -344,30 +345,30 @@ test('POST /api/ai/tt-say：按性格改写并校验；原话含隐私直接 400
   assert.equal(bad.json.error.code, 'BAD_OUTPUT');
 });
 
-test('POST /api/ai/task-card-image：一句话 + 照片 → 视觉模型 → 任务卡；跑腿费只认主人说的，交接点不能是宿舍，隐私先打码', async (t) => {
+test('POST /api/ai/tt-understand 带照片：视觉模型认出物品；宿舍不能做交接点（改一次仍不行就如实报错），隐私先打码', async (t) => {
   const dorm = W.get('xiaohe').private.dorm;
-  const s = await start({
-    reply: () => completion(JSON.stringify({ kind: '带饭', title: '午饭代带', item: '番茄牛腩饭', pickup: 'canteen2', dropoff: dorm, deadlineMin: 45, fee: 9, budget: 16, seen: '二食堂菜单，圈出番茄牛腩饭 16 元' }))
-  });
+  const good = { intent: 'task', reply: '卡片整理好啦，跑腿费是我猜的，看一眼呀？', task: { kind: '带饭', title: '午饭代带', item: '番茄牛腩饭', pickup: 'canteen2', dropoff: 'east_pickup', deadlineMin: 45, fee: 9, budget: 16 }, guessed: [], seen: '二食堂菜单，圈出番茄牛腩饭 16 元' };
+  let n = 0;
+  const s = await start({ reply: () => completion(JSON.stringify(n++ === 0 ? { ...good, task: { ...good.task, dropoff: dorm } } : good)) });
   t.after(s.close);
-  const r = await post(s.base, '/api/ai/task-card-image', { text: '帮我带图上这个，送到' + dorm + '，给4积分', image: PNG, now: Date.now() });
+  const r = await post(s.base, '/api/ai/tt-understand', { text: '帮我带图上这个，送到' + dorm + '，给4积分', image: PNG, owner: 'xiaohe', now: Date.now() });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  const task = P.normalize(r.json.task, Date.now());
-  assert.equal(task.item, '番茄牛腩饭');
-  assert.equal(task.pickup, 'canteen2');
-  assert.equal(task.dropoff, 'east_pickup', '宿舍不能做交接点');
-  assert.equal(task.fee, 4, '模型给的 9 不是主人说的，按原话 4 积分');
-  assert.ok(task.fee + task.budget <= 50);
+  assert.equal(r.json.intent, 'task');
+  assert.equal(r.json.task.item, '番茄牛腩饭');
+  assert.equal(r.json.task.dropoff, 'east_pickup');
+  assert.equal(r.json.task.fee, 9, '不改模型给的值……');
+  assert.ok(r.json.guessed.includes('fee'), '……但主人没说过 9，一定标成豚豚推测的');
   assert.match(r.json.seen, /番茄牛腩饭/);
   assert.ok(!/元/.test(r.json.seen), '图里的「元」改写成积分');
   assert.equal(r.json.source, 'saig');
-  const body = s.calls[0];
-  assert.match(body.messages[0].content, /^【功能:task-card-image】/);
-  const parts = body.messages[1].content;
+  const calls = s.calls.filter((c) => featureOf(c) === 'tt-understand');
+  assert.equal(calls.length, 2, '第一次交接点是宿舍 → 把原因告诉模型，只改一次');
+  assert.match(JSON.stringify(calls[1].messages), /系统校验/);
+  const parts = calls[0].messages[1].content;
   assert.ok(Array.isArray(parts) && parts.some((p) => p.type === 'image_url' && /^data:image\/png;base64,/.test(p.image_url.url)));
-  assert.ok(!JSON.stringify(body).includes(dorm), '主人自己写的宿舍号也先打码再发给模型');
+  assert.ok(!JSON.stringify(calls[0]).includes(dorm), '主人自己写的宿舍号也先打码再发给模型');
   // 坏图片 400，不调用模型
-  const n = s.calls.length;
-  assert.equal((await post(s.base, '/api/ai/task-card-image', { text: 'x', image: 'data:image/png;base64,AAAA' })).status, 400);
-  assert.equal(s.calls.length, n);
+  const k = s.calls.length;
+  assert.equal((await post(s.base, '/api/ai/tt-understand', { text: 'x', image: 'data:image/png;base64,AAAA' })).status, 400);
+  assert.equal(s.calls.length, k);
 });

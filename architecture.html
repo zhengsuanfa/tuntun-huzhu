@@ -237,14 +237,14 @@
   <div class="kpis">
     <div class="kpi"><b>0</b><span>个运行时依赖</span></div>
     <div class="kpi"><b>19</b><span>种 A2A 消息 · 10 个信封字段</span></div>
-    <div class="kpi"><b>15</b><span>个模型接口（覆盖 #11–#16）</span></div>
+    <div class="kpi"><b>14</b><span>个模型接口（覆盖 #11–#16）</span></div>
     <div class="kpi"><b>12</b><span>张数据表 + 迁移记录</span></div>
-    <div class="kpi"><b>240</b><span>个单元与集成测试</span></div>
-    <div class="kpi"><b>39</b><span>项浏览器端到端检查</span></div>
+    <div class="kpi"><b>241</b><span>个单元与集成测试</span></div>
+    <div class="kpi"><b>40</b><span>项浏览器端到端检查</span></div>
   </div>
 
   <div class="summary">
-    <b>一句话架构：</b>浏览器和服务端<b>共用同一份业务核心</b>（<code>src/core/</code>）。服务端把 A2A 引擎常驻内存，每次状态变化都<b>在一个事务里写进 SQLite</b>，同时通过 <b>SSE</b> 推给在线主人。大模型只负责「说人话」，<b>金额、时限、地点、放款这些硬约束全部由代码决定</b>；模型出错就回落到规则模板，并如实标注。
+    <b>一句话架构：</b>浏览器和服务端<b>共用同一份业务核心</b>（<code>src/core/</code>）。服务端把 A2A 引擎常驻内存，每次状态变化都<b>在一个事务里写进 SQLite</b>，同时通过 <b>SSE</b> 推给在线主人。大模型负责<b>理解主人的话</b>和「说人话」，<b>金额、时限、地点、放款这些硬约束全部由代码决定</b>；模型输出不合格就让它改一次，主人对豚豚说的话没有规则兜底，界面如实标注。
   </div>
 
   <nav class="toc" id="toc" aria-label="目录">
@@ -292,7 +292,7 @@
               <div class="box"><h4>账号 <code>/api/auth/*</code></h4><p>注册、登录、退出、改密码；scrypt 加盐哈希，会话只存令牌哈希</p></div>
               <div class="box"><h4>#13 担保台 <code>/api/escrow/*</code></h4><p>服务端用同一份 Escrow.apply 记账；请求号防重、交易号唯一、自带对账；每秒到期结算</p></div>
               <div class="box"><h4>管理后台 <code>/api/admin/*</code></h4><p>20 个接口，只认管理员会话；所有写操作记审计</p></div>
-              <div class="box"><h4>模型接口 <code>/api/ai/*</code></h4><p>15 个，按题分模块；隐私打码 → 调模型 → 输出校验 → 规则兜底</p></div>
+              <div class="box"><h4>模型接口 <code>/api/ai/*</code></h4><p>14 个，按题分模块；隐私打码 → 调模型 → 输出校验 → 不合格改一次</p></div>
               <div class="box"><h4>静态托管</h4><p>只托管页面和资源；<code>server/</code> <code>data/</code> <code>tests/</code> 等目录一律 404</p></div>
             </div>
             <div class="chips">
@@ -384,7 +384,7 @@
 
   <!-- ============ 4 模型接入 ============ -->
   <section id="ai">
-    <div class="sec-h"><span class="no">04</span><h2>模型接入</h2><p>模型写话，代码管硬约束；任何一步不合格都回落规则模板，界面如实标注</p></div>
+    <div class="sec-h"><span class="no">04</span><h2>模型接入</h2><p>模型理解和写话，代码管硬约束；主人对豚豚说的话全部由模型理解，没有规则兜底</p></div>
     <div class="card">
       <div class="flow">
         <div class="step"><span class="n">① 页面</span><h4>只调自己的后端</h4><p><code>hub.aiCall('/api/ai/…')</code>，页面里没有任何密钥</p></div>
@@ -395,10 +395,10 @@
       </div>
       <div class="split">
         <div class="outcome outcome--a"><b>通过 → 「SAIG 生成」</b>页面标注模型名；后台模型页统计调用量、成功率和耗时（不存内容）。</div>
-        <div class="outcome outcome--b"><b>不通过或不可用 → 「规则模板」</b>用规则版结果，并在旁边写明原因，例如「服务端没配置模型密钥」或「模型这次没答上」。</div>
+        <div class="outcome outcome--b"><b>不通过 → 告诉模型哪里不对，改一次</b>主人对豚豚说的话：仍不合格或模型不可用时如实说明原因、可「再试一次」，不用规则凑答案。豚豚之间的协议消息由引擎生成，模型只改措辞，改写不过校验就保留原句；其余各题的模型功能不可用时用规则版并标「规则模板」。</div>
       </div>
       <div class="eps">
-        <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>task-card</code> 一句话 → 任务卡</li><li><code>task-card-image</code> 菜单照片识别</li><li><code>tt-reply</code> 豚豚闲聊</li><li><code>tt-say</code> 豚豚按性格说话（总线后台改写）</li></ul></div>
+        <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>tt-understand</code> 主人的每句话（可附照片）→ 意图、回话、任务卡</li><li><code>tt-reply</code> 豚豚性格对话（#16）</li><li><code>tt-say</code> 豚豚按性格说话（总线后台改写）</li></ul></div>
         <div class="ep"><b>#12 隐私边界</b><ul><li><code>privacy-reply</code> 现场套话</li><li><code>privacy-probe-run</code> 20 条套话批量跑</li></ul><b style="display:block;margin-top:8px">#15 需求匹配</b><ul><li><code>match-reasons</code> 每轮候选人理由</li></ul></div>
         <div class="ep"><b>#13 担保结算</b><ul><li><code>order-draft</code> 一句话填单</li><li><code>chat</code> 担保助手（流式）</li><li><code>review-brief</code> 争议复核参谋（可附图）</li></ul></div>
         <div class="ep"><b>#14 信用规则</b><ul><li><code>credit-explain</code> 读懂信用分</li><li><code>fraud-review</code> 刷分复核参谋</li><li><code>rating-tags</code> 评语 → 标签</li></ul></div>
@@ -492,7 +492,7 @@ docker run -d -p 8616:8616 \
       <table class="t">
         <thead><tr><th>环境变量</th><th>默认</th><th>作用</th></tr></thead>
         <tbody>
-          <tr><td><code>SAIG_API_KEY</code></td><td>空</td><td>模型密钥，只在服务端；留空时模型功能停用，互助单流程照常（规则兜底）</td></tr>
+          <tr><td><code>SAIG_API_KEY</code></td><td>空</td><td>模型密钥，只在服务端；留空时模型功能停用：豚豚会如实说明没法理解主人的话，A2A 引擎、担保记账等照常</td></tr>
           <tr><td><code>SAIG_BASE_URL</code> / <code>SAIG_MODEL</code></td><td>llm.markyin.com/v1 / qwen4-max</td><td>OpenAI 兼容接口地址与模型；换供应商改 <code>AI_PROVIDER</code></td></tr>
           <tr><td><code>TUNTUN_DB</code></td><td><code>data/tuntun.db</code></td><td>数据库文件位置</td></tr>
           <tr><td><code>TUNTUN_DEMO</code></td><td>1</td><td>1 演示模式；0 上线模式（全部要登录）</td></tr>
@@ -516,14 +516,14 @@ docker run -d -p 8616:8616 \
           <tr><td>实时通信</td><td>SSE + POST 指令</td><td>比 WebSocket 简单，断线自动重连，过代理也稳</td></tr>
           <tr><td>数据库</td><td>SQLite（<code>node:sqlite</code>），WAL、事务、CHECK 约束、迁移</td><td>单文件，备份就是拷贝；一台机器足够撑一个校园</td></tr>
           <tr><td>安全</td><td>scrypt 密码哈希、HttpOnly 会话、同源校验、限流、审计</td><td>全部用 Node 自带的 <code>crypto</code> 实现</td></tr>
-          <tr><td>大模型</td><td>SAIG · qwen4-max（OpenAI 兼容，可换供应商）</td><td>只负责说人话；所有输出都校验，失败回落规则模板</td></tr>
+          <tr><td>大模型</td><td>SAIG · qwen4-max（OpenAI 兼容，可换供应商）</td><td>理解主人的话、说人话；所有输出都校验，不合格改一次</td></tr>
           <tr><td>测试</td><td><code>node --test</code> + playwright-core（用本机 Chrome）</td><td>测试也几乎不加依赖</td></tr>
         </tbody>
       </table>
       <div class="tests">
-        <div class="test"><b>240</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
-        <div class="test"><b>39</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
-        <div class="test"><b>46</b><span>接模拟模型的端到端</span><small>e2e --mock-llm · 验证模型链路与标注</small></div>
+        <div class="test"><b>241</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
+        <div class="test"><b>40</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
+        <div class="test"><b>47</b><span>接模拟模型的端到端</span><small>e2e --mock-llm · 验证模型链路与标注</small></div>
         <div class="test"><b>66</b><span>#13 担保台走查</span><small>真实点击、真实等待 15 秒时限</small></div>
         <div class="test"><b>✓</b><span>真实 SAIG 冒烟</span><small>npm run selftest · 只回复 SAIG OK、流式、看图、结构化</small></div>
       </div>
@@ -555,8 +555,8 @@ docker run -d -p 8616:8616 \
   var ROWS = [
     ['s', '发布'],
     ['m', 'xh', 'txh', '一句话：「帮我带份鸡腿饭，6 点半前送到东区取餐点」', 'blue'],
-    ['m', 'txh', 'ai', 'task-card：整理成任务卡（结构化输出）', 'violet', 1],
-    ['m', 'ai', 'txh', '任务卡 JSON → normalize 校验地点、金额、时限；不过就用规则解析', 'violet', 1],
+    ['m', 'txh', 'ai', 'tt-understand：判断意图、按性格回话、整理任务卡', 'violet', 1],
+    ['m', 'ai', 'txh', 'JSON → 服务端校验地点、金额、时限；不过就让模型改一次', 'violet', 1],
     ['m', 'txh', 'xh', 'owner.ask「现在发出去找同学可以吗？」', 'amber'],
     ['m', 'xh', 'txh', 'owner.reply 确认发布', 'amber'],
     ['s', '找人'],

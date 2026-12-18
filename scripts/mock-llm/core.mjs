@@ -1,4 +1,4 @@
-// 模拟模型 · 已有接口的固定回答：task-card / tt-reply / escrow-chat / order-draft / review-brief
+// 模拟模型 · 已有接口的固定回答：tt-reply / escrow-chat / order-draft / review-brief
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const P = require('../../src/core/parse.js');
@@ -6,15 +6,6 @@ const P = require('../../src/core/parse.js');
 const personaOf = (system) => (/活泼|冲呀|好嘞/.test(system) ? 'lively' : /冷静|简洁直接/.test(system) ? 'calm' : 'gentle');
 
 export default {
-  'task-card': ({ last }) => {
-    const r = P.parse(last, Date.now());
-    const t = (r && r.task) || {};
-    return {
-      kind: t.kind || '带饭', title: t.title || '帮忙跑腿', item: t.item || '午饭',
-      pickup: t.pickup || 'canteen1', dropoff: t.dropoff || 'east_pickup',
-      deadlineMin: t.deadlineMin || 60, fee: t.fee || 3, budget: t.budget || 0
-    };
-  },
   'tt-reply': ({ system, last }) => {
     const p = personaOf(system);
     const topic = last.replace(/\s+/g, '').slice(0, 12);

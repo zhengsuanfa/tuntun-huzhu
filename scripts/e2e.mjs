@@ -3,6 +3,9 @@
 //   node scripts/e2e.mjs --shots    额外输出 screenshots/11/*.png 与 docs/11-a2a/示例会话.json
 //   node scripts/e2e.mjs --mock-llm 进程内启动本地模拟模型（scripts/mock-llm.mjs），所有 AI 走模拟模型：
 //                                   同一套三手机流程 + 模型相关检查（任务卡来自模型、豚豚的话被改写、闲聊回复、改写都过校验）
+//   node scripts/e2e.mjs --real     用真实 SAIG（读环境变量或 .env 里的 SAIG_*，不打印密钥）；交付截图请用 --real --shots
+// 主人对豚豚说的话全部交给模型理解（没有规则兜底）。不带 --mock-llm / --real 时服务端没有模型：
+// 检查豚豚如实说明「没配置模型」，互助单改由测试直接发布，其余 A2A 流程照常校验。
 // 流程：小禾一句话 → 任务卡 → 发布 → 小禾/林/陈 三只豚豚 + 其他同学的豚豚按协议找人 → 林同学主人点“接这单”
 //       → 两只豚豚协商（拒绝宿舍号）→ 小禾确认冻结 → 林同学已取到/已送达 → 小禾确认收到 → 双方互评 → 账本对平
 import { chromium } from 'playwright-core';
@@ -17,6 +20,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { createServer } = require('../server/index.js');
 const SHOTS = process.argv.includes('--shots');
 const MOCK = process.argv.includes('--mock-llm');
+const REAL = !MOCK && process.argv.includes('--real');
+const AI = MOCK || REAL;
 // 模拟模型的截图不进交付目录（screenshots/11 只放真实流程截图）
 const OUT = MOCK ? path.join(os.tmpdir(), 'tuntun-e2e-mock-llm') : path.join(ROOT, 'screenshots', '11');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,6 +33,19 @@ if (MOCK) {
   mock = await startMockLLM({ port: 0 });
   env = { HOST: '127.0.0.1', AI_PROVIDER: 'saig', SAIG_BASE_URL: mock.url, SAIG_MODEL: 'mock-qwen', SAIG_API_KEY: 'mock' };
   console.log(`[e2e] 模型请求发往本地模拟模型 ${mock.url}（不是真实 SAIG）`);
+} else if (REAL) {
+  const saig = {};
+  for (const k of ['SAIG_API_KEY', 'SAIG_BASE_URL', 'SAIG_MODEL']) if (process.env[k]) saig[k] = process.env[k];
+  const envFile = path.join(ROOT, '.env');
+  if (!saig.SAIG_API_KEY && fs.existsSync(envFile)) {
+    for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
+      const m = /^\s*(?:export\s+)?(SAIG_[A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
+      if (m && !saig[m[1]]) saig[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+    }
+  }
+  if (!saig.SAIG_API_KEY) { console.error('[e2e] --real 需要 SAIG_API_KEY（环境变量或 .env）'); process.exit(2); }
+  env = { HOST: '127.0.0.1', AI_PROVIDER: 'saig', ...saig };
+  console.log('[e2e] 模型请求发往真实 SAIG（密钥不打印）');
 }
 const srv = createServer({ env, log: () => {} });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -56,29 +74,54 @@ async function shot(page, name, full) {
   else await page.locator('#app').screenshot({ path: path.join(OUT, name) });
 }
 const text = (page) => page.locator('#view').innerText();
+// 无模型时：测试直接把示例需求发布成互助单（只是测试夹具，产品里没有规则解析兜底）
+async function publishExample(page, n) {
+  return page.evaluate((i) => {
+    const ex = TTParse.EXAMPLES[i], t = TTParse.parse(ex, Date.now()).task;
+    t.text = ex;
+    return TT.hub.publish(t).then((r) => !!(r && r.ok));
+  }, n);
+}
 
 try {
   const X = await phone('xiaohe', '#/tt', true);
   const L = await phone('lin', '#/work');
   const C = await phone('chen', '#/work');
   ok(true, '三部手机进入服务模式（同一校园，SSE 实时同步）');
-  if (MOCK) {
+  if (AI) {
+    const WAIT = REAL ? 60000 : 8000;
     ok(await X.evaluate(() => TT.hub.aiOn()), '[模型] 页面检测到服务端已配置模型（hub.aiOn）');
     await X.fill('#ttInput', '你好呀，你是谁？');
     await X.press('#ttInput', 'Enter');
-    await X.waitForSelector('[data-talk="saig"], [data-talk="rule"]', { timeout: 8000 });
-    ok(await X.locator('[data-talk="saig"] .ai-tag--saig').count() > 0, '[模型] 不是任务的话 → 豚豚用模型按性格回复（tt-reply，标 SAIG）');
+    await X.waitForSelector('[data-talk="saig"], [data-talk="off"]', { timeout: WAIT });
+    ok(await X.locator('[data-talk="saig"][data-intent="chat"] .ai-tag--saig').count() > 0, '[模型] 打招呼 → 模型判断是闲聊，按性格回复（tt-understand，标 SAIG）');
+    await X.fill('#ttInput', '花积分帮我花10积分分给那个给小林。');
+    await X.press('#ttInput', 'Enter');
+    await X.waitForFunction(() => document.querySelectorAll('[data-talk="saig"], [data-talk="off"]').length >= 2, null, { timeout: WAIT });
+    const give = await X.locator('[data-talk]').last().innerText();
+    ok(await X.locator('[data-talk="saig"][data-intent="ask"]').count() === 1 && !(await X.locator('[data-act="a2a:publish"]').count()) && /[？?]/.test(give),
+      `[模型] 「花 10 积分给小林」→ 不整理成任务卡、不动积分，先问主人：${give.replace(/\s+/g, ' ').slice(0, 60)}`);
+  } else {
+    await X.fill('#ttInput', '你好呀，你是谁？');
+    await X.press('#ttInput', 'Enter');
+    await X.waitForSelector('[data-talk="off"]', { timeout: 8000 });
+    const off = await X.locator('[data-talk="off"]').last().innerText();
+    ok(/SAIG/.test(off) && /没配置模型密钥/.test(off) && await X.locator('[data-act="a2a:retry"]').count() === 1, `没有模型时如实说明原因、可重试，不用规则凑回答：${off.replace(/\s+/g, ' ')}`);
   }
 
   // 1) 一句话 → 任务卡
-  await X.click('[data-act="a2a:example"] >> nth=0');
-  await X.waitForSelector('[data-act="a2a:publish"]');
-  ok(/鸡腿饭/.test(await text(X)) && /东区公共取餐点/.test(await text(X)), '一句话被整理成任务卡（餐品/取件/交接/时间/跑腿费）');
-  if (MOCK) ok(await X.locator('.aa-task .ai-tag--saig').count() > 0 && /用 SAIG 模型理解好了/.test(await text(X)), '[模型] 任务卡来自模型（task-card → TTParse.normalize 校验，标 SAIG 生成）');
-  await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
-  await sleep(300);
-  await shot(X, '01-一句话变任务卡.png');
-  await X.click('[data-act="a2a:publish"]');
+  if (AI) {
+    await X.click('[data-act="a2a:example"] >> nth=0');
+    await X.waitForSelector('[data-act="a2a:publish"]', { timeout: REAL ? 60000 : 8000 });
+    ok(/鸡腿饭/.test(await text(X)) && /东区公共取餐点/.test(await text(X)), '一句话被整理成任务卡（餐品/取件/交接/时间/跑腿费）');
+    ok(await X.locator('.aa-task .ai-tag--saig').count() > 0 && await X.locator('[data-talk="saig"][data-intent="task"]').count() > 0, '[模型] 意图、回话和任务卡都来自模型（tt-understand，服务端校验红线，标 SAIG 生成）');
+    await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
+    await sleep(300);
+    await shot(X, '01-一句话变任务卡.png');
+    await X.click('[data-act="a2a:publish"]');
+  } else {
+    ok(await publishExample(X, 0), '（无模型）测试直接发布示例互助单，继续校验 A2A 流程');
+  }
 
   // 2) 协议找人：林、陈的豚豚各自按规则预筛后来问主人
   await L.waitForSelector('[data-act="a2a:askme"]', { timeout: 12000 });
@@ -155,7 +198,7 @@ try {
     ok(rewritten.length >= 3 && rewritten.every((m) => m.ai.source === 'saig' && /^tt:/.test(m.from)), `[模型] 这单有 ${rewritten.length} 条豚豚消息由模型改写（≥3；队列：完成 ${st.done}、拒收 ${st.rejected}、失败 ${st.failed}、过期 ${st.stale}、丢弃 ${st.dropped}）`);
     ok(th.log.every((m) => A.validate(m).ok) && rewritten.every((m) => !/[¥￥块]|元(?!气)/.test(m.text) && !kit.leaks(m.text).length && m.text.length <= 120), '[模型] 改写后的消息全部通过协议校验，没有元/¥/块，没有任何隐私字段');
     const feats = new Set(mock.calls.map((c) => c.feature));
-    ok(feats.has('task-card') && feats.has('tt-say') && feats.has('tt-reply'), `[模型] 真正经过模型调用链：${[...feats].join('、')}`);
+    ok(feats.has('tt-understand') && feats.has('tt-say'), `[模型] 真正经过模型调用链：${[...feats].join('、')}`);
   }
 
   // 5) 三机演示台
@@ -220,9 +263,9 @@ try {
     await p.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'local', null, { timeout: 8000 });
     await p.fill('#ttInput', '你好');
     await p.press('#ttInput', 'Enter');
-    await p.waitForSelector('[data-talk="rule"]', { timeout: 5000 });
-    const why = await p.locator('[data-talk="rule"]').last().innerText();
-    ok(/规则模板/.test(why) && /没连上服务端/.test(why) && /你好呀/.test(why), `连不上服务端时，闲聊回复标「规则模板」并说明原因：${why.replace(/\s+/g, ' ')}`);
+    await p.waitForSelector('[data-talk="off"]', { timeout: 5000 });
+    const why = await p.locator('[data-talk="off"]').last().innerText();
+    ok(/没连上服务端/.test(why) && !/规则模板/.test(why), `连不上服务端时，豚豚如实说明没法理解（不用规则凑回答）：${why.replace(/\s+/g, ' ')}`);
     down = false;
     const back = await p.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'server', null, { timeout: 15000 }).then(() => true, () => false);
     ok(back, '服务端回来后页面自动刷新，切回服务模式（可接真实模型）');
@@ -251,9 +294,11 @@ try {
     ok(/注册同学 · 账号 /.test(await text(p)) && /100/.test(await text(p)), `注册后自动登录，「我的」显示注册同学账号、开户 100 积分（${id}）`);
     await shot(p, '08-注册后的我的.png');
     await p.evaluate(() => { location.hash = '/tt'; });
-    await p.click('[data-act="a2a:example"] >> nth=1');
-    await p.waitForSelector('[data-act="a2a:publish"]');
-    await p.click('[data-act="a2a:publish"]');
+    if (AI) {
+      await p.click('[data-act="a2a:example"] >> nth=1');
+      await p.waitForSelector('[data-act="a2a:publish"]', { timeout: REAL ? 60000 : 8000 });
+      await p.click('[data-act="a2a:publish"]');
+    } else await publishExample(p, 1);
     await p.waitForFunction(() => TT.hub.threads().length > 0, null, { timeout: 8000 });
     const mine = Object.values(srv.bus.core.state.threads).filter((t) => t.requester === id);
     ok(mine.length === 1, '注册同学用自己的豚豚发出互助单（服务端记在 TA 名下）');

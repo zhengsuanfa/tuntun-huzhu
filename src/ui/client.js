@@ -224,17 +224,13 @@
     });
   };
 
-  // 一句话 → 任务卡：模型可用时先走 SAIG（结构化输出 → TTParse.normalize 校验地点/金额/时限），不通过再用规则解析
-  hub.parse = function (text) {
-    var P = window.TTParse, now = Date.now();
-    var local = P.parse(text, now);
-    if (!hub.aiOn()) return Promise.resolve(local);
-    return hub.aiCall('/api/ai/task-card', { text: text, now: now }).then(function (r) {
-      if (r && r.task) {
-        var t = P.normalize(r.task, now, text);
-        if (t) return { ok: true, task: t, missing: [], notes: local.notes || [], source: 'saig:' + (r.model || '') };
-      }
-      return local;
+  // 主人对豚豚说的每一句话（可附照片）都交给模型理解：返回 { intent: task|ask|chat, reply, task, guessed, seen, model }；
+  // 没配模型、网络错误或模型两次都没答好时返回 null —— 不用规则凑答案，界面如实告诉主人为什么。
+  hub.understand = function (o) {
+    o = o || {};
+    return hub.aiCall('/api/ai/tt-understand', {
+      text: o.text || '', image: o.image || undefined, history: o.history || [], draft: o.draft || undefined,
+      persona: o.persona, owner: o.owner || TT.me(), now: o.now || Date.now()
     });
   };
   hub.chat = function (messages, persona) {
