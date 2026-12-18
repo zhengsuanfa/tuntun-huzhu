@@ -290,7 +290,7 @@
             <div class="boxes boxes--3">
               <div class="box box--hl"><h4>豚豚总线 <code>/api/a2a/*</code></h4><p>A2A 引擎常驻内存；SSE 多路复用推送；离线虚构同学由系统模拟；豚豚说话后台改写队列</p></div>
               <div class="box"><h4>账号 <code>/api/auth/*</code></h4><p>注册、登录、退出、改密码；scrypt 加盐哈希，会话只存令牌哈希</p></div>
-              <div class="box"><h4>#13 担保台 <code>/api/escrow/*</code></h4><p>服务端用同一份 Escrow.apply 记账；交易号唯一、自带对账；每秒到期结算</p></div>
+              <div class="box"><h4>#13 担保台 <code>/api/escrow/*</code></h4><p>服务端用同一份 Escrow.apply 记账；请求号防重、交易号唯一、自带对账；每秒到期结算</p></div>
               <div class="box"><h4>管理后台 <code>/api/admin/*</code></h4><p>20 个接口，只认管理员会话；所有写操作记审计</p></div>
               <div class="box"><h4>模型接口 <code>/api/ai/*</code></h4><p>15 个，按题分模块；隐私打码 → 调模型 → 输出校验 → 规则兜底</p></div>
               <div class="box"><h4>静态托管</h4><p>只托管页面和资源；<code>server/</code> <code>data/</code> <code>tests/</code> 等目录一律 404</p></div>

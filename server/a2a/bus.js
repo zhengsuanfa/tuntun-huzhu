@@ -26,6 +26,7 @@
  */
 const A = require('../../src/core/a2a.js');
 const W = require('../../src/core/world.js');
+const Persona = require('../../src/core/persona.js');
 
 const MAX_BODY = 64 * 1024;
 const HUMAN_GRACE_MS = 20000; // 断线重连期间仍视为真人，避免刚好落到模拟决策
@@ -320,6 +321,7 @@ function createBus(opts = {}) {
       case 'act': return core.act(owner, String(c.tid || ''), String(c.action || ''), c.data || {}, t);
       case 'rules': core.setRules(owner, c.rules || {}); return { ok: true };
       case 'prefs':
+        if (c.persona && !Persona.IDS.includes(c.persona)) return { ok: false, error: '没有这种豚豚性格' };
         if (c.policy) core.setPolicy(owner, c.policy);
         if (c.persona) core.setPersona(owner, c.persona);
         return { ok: true };

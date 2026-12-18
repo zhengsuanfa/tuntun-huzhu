@@ -95,6 +95,10 @@ test('主人只能回答自己的待决定事项；未知主人/操作被拒', a
   }
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'nobody', task })).json.ok, false);
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'hack', owner: 'xiaohe' })).json.ok, false);
+  // 豚豚性格只能是三种之一
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'prefs', owner: 'xiaohe', persona: 'warm' })).json.ok, false);
+  assert.notEqual(s.srv.bus.core.state.persona.xiaohe, 'warm');
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'prefs', owner: 'xiaohe', persona: 'calm' })).json.ok, true);
   const over = await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task: Object.assign({}, task, { fee: 40, budget: 20 }) });
   assert.equal(over.json.ok, false);
   assert.match(over.json.error, /50/);

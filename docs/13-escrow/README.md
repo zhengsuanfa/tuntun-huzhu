@@ -7,7 +7,7 @@
 ## 运行
 
 ```bash
-# 方式一：项目服务（Node ≥ 18，无需 npm install）
+# 方式一：项目服务（Node ≥ 22.13，无需 npm install）
 npm start                      # 默认 http://127.0.0.1:8616/
 # 方式二：任意静态服务（根目录 tuntun/）
 python3 -m http.server 8620    # http://127.0.0.1:8620/
