@@ -69,13 +69,14 @@ def notes(n, title, doc, route, items):
 
 ## 怎么运行
 ```bash
-npm start            # Node 18+；打开 http://127.0.0.1:8616/index.html{route}
+npm start            # Node 22.13+（数据库用 Node 自带 SQLite）；打开 http://127.0.0.1:8616/index.html{route}
 npm test             # 全部单测
 ```
 不启动服务也可以：任意静态服务器打开 `index.html`（单机模式）。详细说明见 `{doc}/README.md` 与根目录 `README.md`。
 
 ## 说明
 - 六道题（#11–#16）做在同一个小程序里，共用一套引擎；本包含完整可运行代码与全部文档，截图只放本题的 5 张。
+- 服务端数据存在 `data/tuntun.db`（SQLite，重启不丢）；管理后台 `/admin.html`，技术架构图 `/architecture.html`；演示账号与初始密码见根目录 `README.md`。
 - 不含 node_modules（运行时零依赖；截图/E2E 需 `npm install` 安装 playwright-core）、不含任何密钥与个人信息。
 - 豚豚形象为自绘示意，仅用于本题演示，不得商用。
 
