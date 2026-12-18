@@ -206,6 +206,25 @@ try {
     ok(!broken.length, `演示台三台手机切到 发现 / 我的 / 校园，图片全部加载完成${broken.length ? '：缺 ' + broken.join('、') : ''}`);
     await ctx.close();
   }
+
+  // 7) 服务端暂时连不上（刚重启 / 连接被占满）：先退回单机模式并说明原因，服务端回来后自动切回服务模式
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    let down = true;
+    await ctx.route('**/api/a2a/health', (route) => (down ? route.abort('connectionrefused') : route.continue()));
+    const p = await ctx.newPage();
+    await p.goto(`${base}/index.html?as=wang#/tt`, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'local', null, { timeout: 8000 });
+    await p.fill('#ttInput', '你好');
+    await p.press('#ttInput', 'Enter');
+    await p.waitForSelector('[data-talk="rule"]', { timeout: 5000 });
+    const why = await p.locator('[data-talk="rule"]').last().innerText();
+    ok(/规则模板/.test(why) && /没连上服务端/.test(why) && /你好呀/.test(why), `连不上服务端时，闲聊回复标「规则模板」并说明原因：${why.replace(/\s+/g, ' ')}`);
+    down = false;
+    const back = await p.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'server', null, { timeout: 15000 }).then(() => true, () => false);
+    ok(back, '服务端回来后页面自动刷新，切回服务模式（可接真实模型）');
+    await ctx.close();
+  }
 } catch (e) {
   errors.push('脚本异常：' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
 } finally {

@@ -127,15 +127,47 @@
     syncPrefs();
   }
 
+  var HEALTH_WAIT_MS = 6000, REVIVE_EVERY_MS = 5000, RELOAD_KEY = 'tuntun/hub-revive';
+  function health() { return fetch('/api/a2a/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }); }
+  // 服务端暂时连不上（刚重启、浏览器连接被别的页面占满）而退回单机模式时：每 5 秒再探一次，
+  // 服务端答上了就刷新一次，切回服务模式（接真实模型）。同一页面 1 分钟内最多刷新一次，防止来回刷。
+  function revive() {
+    var t = setInterval(function () {
+      health().then(function (j) {
+        if (!(j && j.ok)) return;
+        clearInterval(t);
+        var last = 0;
+        try { last = Number(sessionStorage.getItem(RELOAD_KEY) || 0); } catch (e) { last = 0; }
+        if (Date.now() - last < 60000) return;
+        try { sessionStorage.setItem(RELOAD_KEY, String(Date.now())); } catch (e) {}
+        location.reload();
+      }).catch(function () {});
+    }, REVIVE_EVERY_MS);
+  }
+  function goLocal(why) {
+    hub.localWhy = why; // file | static | timeout | offline
+    startLocal();
+    if (why === 'timeout' || why === 'offline') revive();
+  }
+
   TT.initHub = function () {
     // file:// 或纯静态服务器 → 单机模式；本项目服务端 → 服务模式
-    if (location.protocol === 'file:') return startLocal();
+    if (location.protocol === 'file:') return goLocal('file');
     var done = false;
-    var timer = setTimeout(function () { if (!done) { done = true; startLocal(); } }, 900);
-    fetch('/api/a2a/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    // 不要太快放弃：服务端刚重启或浏览器连接被占满时探测会慢，过早退回单机模式就接不上真实模型
+    var timer = setTimeout(function () { if (!done) { done = true; goLocal('timeout'); } }, HEALTH_WAIT_MS);
+    health().then(function (j) {
       if (done) return; done = true; clearTimeout(timer);
-      if (j && j.ok) { hub.ai = j.ai || { configured: false }; startServer(); } else startLocal();
-    }).catch(function () { if (!done) { done = true; clearTimeout(timer); startLocal(); } });
+      if (j && j.ok) { hub.ai = j.ai || { configured: false }; startServer(); } else goLocal('static');
+    }).catch(function () { if (!done) { done = true; clearTimeout(timer); goLocal('offline'); } });
+  };
+  // 模型为什么没用上（界面在「规则模板」旁边说明原因）
+  hub.aiWhyNot = function () {
+    if (hub.mode === 'local') return hub.localWhy === 'file' || hub.localWhy === 'static' ? '单机模式没有服务端，接不了模型' : '暂时没连上服务端，连上后会自动切回';
+    if (!(hub.ai && hub.ai.configured)) return '服务端没配置模型密钥';
+    var s = hub.aiStatus;
+    if (s && !s.ok) return '模型这次没答上（' + String(s.message || s.code || '出错').slice(0, 24) + '）';
+    return '';
   };
   window.addEventListener('hashchange', function () { syncPrefs(); });
 

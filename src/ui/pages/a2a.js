@@ -242,17 +242,23 @@
     return ['kind', 'time', 'fee', 'dropoff'].every(function (k) { return miss.indexOf(k) >= 0; }) && !TASK_WORDS.test(text);
   }
   var CHAT_HINT = '没太听懂，可以说说要带什么、送到哪、几点前吗？';
+  var GREET = /^(你好|您好|嗨|哈喽|哈啰|在吗|在不在|早上好|上午好|中午好|下午好|晚上好|早|hi|hello|hey)[呀啊哇哦～~!！。，,\s]*$/i;
+  // 模型用不上时的模板话（标「规则模板」，并说明为什么没用上模型）
+  function ruleReply(text) {
+    return GREET.test(text) ? '你好呀～我是豚豚。想找人带饭、取快递，直接告诉我要什么、送到哪、几点前就行。' : CHAT_HINT;
+  }
   function chatTurn(ctx, st, text) {
     var turn = { q: text, a: null, source: null, at: Date.now() };
     st.talk = (st.talk || []).concat([turn]).slice(-6);
     ctx.rerender();
-    if (!aiOn()) { turn.a = CHAT_HINT; turn.source = 'rule'; ctx.rerender(); return; }
+    if (!aiOn()) { turn.a = ruleReply(text); turn.source = 'rule'; turn.why = hub().aiWhyNot(); ctx.rerender(); return; }
     var Pv = window.TTPrivacy, scrub = function (s) { try { return Pv && Pv.scrubFor ? Pv.scrubFor(me(), s) : s; } catch (e) { return s; } };
     var msgs = [];
     st.talk.slice(-4, -1).forEach(function (x) { if (x.a) msgs.push({ role: 'user', content: scrub(x.q) }, { role: 'assistant', content: x.a }); });
     msgs.push({ role: 'user', content: scrub(text) });
     hub().chat(msgs, myPersona()).then(function (reply) {
-      turn.a = reply || CHAT_HINT; turn.source = reply ? 'saig' : 'rule';
+      turn.a = reply || ruleReply(text); turn.source = reply ? 'saig' : 'rule';
+      if (!reply) turn.why = hub().aiWhyNot();
       ctx.rerender();
     });
   }
@@ -283,7 +289,7 @@
   }
   function talkHTML(ctx, turn) {
     var reply = turn.a == null ? bubbleHTML(ctx, ctx.aiThinking(), '', ' data-talk="wait"')
-      : bubbleHTML(ctx, ctx.esc(turn.a) + (turn.source === 'saig' ? '<span class="aa-ai">' + ctx.aiTag('saig', 'SAIG') + '</span>' : ''), '', ' data-talk="' + turn.source + '"');
+      : bubbleHTML(ctx, ctx.esc(turn.a) + '<span class="aa-ai">' + (turn.source === 'saig' ? ctx.aiTag('saig', 'SAIG') : ctx.aiTag('rule') + (turn.why ? '<small class="aa-ai__why">' + ctx.esc(turn.why) + '</small>' : '')) + '</span>', '', ' data-talk="' + turn.source + '"');
     return bubbleMe(ctx, turn.q) + reply;
   }
   // 照片：压到 1024px 内的 JPEG（data URL），只在本页内存里，发单时不带上
