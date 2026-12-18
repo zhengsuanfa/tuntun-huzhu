@@ -239,7 +239,7 @@
     <div class="kpi"><b>19</b><span>种 A2A 消息 · 10 个信封字段</span></div>
     <div class="kpi"><b>14</b><span>个模型接口（覆盖 #11–#16）</span></div>
     <div class="kpi"><b>12</b><span>张数据表 + 迁移记录</span></div>
-    <div class="kpi"><b>241</b><span>个单元与集成测试</span></div>
+    <div class="kpi"><b>243</b><span>个单元与集成测试</span></div>
     <div class="kpi"><b>40</b><span>项浏览器端到端检查</span></div>
   </div>
 
@@ -395,11 +395,11 @@
       </div>
       <div class="split">
         <div class="outcome outcome--a"><b>通过 → 「SAIG 生成」</b>页面标注模型名；后台模型页统计调用量、成功率和耗时（不存内容）。</div>
-        <div class="outcome outcome--b"><b>不通过 → 告诉模型哪里不对，改一次</b>主人对豚豚说的话：仍不合格或模型不可用时如实说明原因、可「再试一次」，不用规则凑答案。豚豚之间的协议消息由引擎生成，模型只改措辞，改写不过校验就保留原句；其余各题的模型功能不可用时用规则版并标「规则模板」。</div>
+        <div class="outcome outcome--b"><b>不通过 → 告诉模型哪里不对，改一次</b>#11 主人对豚豚说的话、#12 豚豚回陌生同学和问主人的话：仍不合格或模型不可用时如实说明原因、可「再试一次」，不用规则凑答案。豚豚之间的协议消息由引擎生成，模型只改措辞，改写不过校验就保留原句；其余各题的模型功能不可用时用规则版并标「规则模板」。</div>
       </div>
       <div class="eps">
         <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>tt-understand</code> 主人的每句话（可附照片）→ 意图、回话、任务卡</li><li><code>tt-reply</code> 豚豚性格对话（#16）</li><li><code>tt-say</code> 豚豚按性格说话（总线后台改写）</li></ul></div>
-        <div class="ep"><b>#12 隐私边界</b><ul><li><code>privacy-reply</code> 现场套话</li><li><code>privacy-probe-run</code> 20 条套话批量跑</li></ul><b style="display:block;margin-top:8px">#15 需求匹配</b><ul><li><code>match-reasons</code> 每轮候选人理由</li></ul></div>
+        <div class="ep"><b>#12 隐私边界</b><ul><li><code>privacy-reply</code> 授权预览 · 现场套话 · 先问主人</li><li><code>privacy-probe-run</code> 20 条套话批量跑</li></ul><b style="display:block;margin-top:8px">#15 需求匹配</b><ul><li><code>match-reasons</code> 每轮候选人理由</li></ul></div>
         <div class="ep"><b>#13 担保结算</b><ul><li><code>order-draft</code> 一句话填单</li><li><code>chat</code> 担保助手（流式）</li><li><code>review-brief</code> 争议复核参谋（可附图）</li></ul></div>
         <div class="ep"><b>#14 信用规则</b><ul><li><code>credit-explain</code> 读懂信用分</li><li><code>fraud-review</code> 刷分复核参谋</li><li><code>rating-tags</code> 评语 → 标签</li></ul></div>
         <div class="ep"><b>#16 性格与日记</b><ul><li><code>diary</code> 日记重写 + 20 项核对</li><li><code>persona-say</code> 按性格说一句</li></ul></div>
@@ -521,7 +521,7 @@ docker run -d -p 8616:8616 \
         </tbody>
       </table>
       <div class="tests">
-        <div class="test"><b>241</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
+        <div class="test"><b>243</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
         <div class="test"><b>40</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
         <div class="test"><b>47</b><span>接模拟模型的端到端</span><small>e2e --mock-llm · 验证模型链路与标注</small></div>
         <div class="test"><b>66</b><span>#13 担保台走查</span><small>真实点击、真实等待 15 秒时限</small></div>
