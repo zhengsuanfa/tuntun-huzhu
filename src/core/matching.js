@@ -267,10 +267,16 @@
     var idx = Math.min(round - 1, radii.length - 1);
     var baseR = radii[idx];
     var prevR = round > 1 ? radii[Math.min(round - 2, radii.length - 1)] : null;
-    var cand = pool(baseR), auto = false;
-    while (!cand.length && idx < radii.length - 1) { idx++; cand = pool(radii[idx]); auto = true; }
+    // 在线的主人（开着页面、能当场自己决定）优先问：只限没有硬性冲突、还没问过的，
+    // 不受本轮半径限制（全程距离已过 TA 自己设的上限）；剩下的名额照旧按综合分在半径内补
+    var prefer = opts.prefer || [];
+    var live = prefer.length ? open.filter(function (x) { return prefer.indexOf(x.id) >= 0; }).slice(0, per) : [];
+    function notLive(list) { return list.filter(function (x) { return live.indexOf(x) < 0; }); }
+    var cand = notLive(pool(baseR)), auto = false;
+    while (!cand.length && idx < radii.length - 1) { idx++; cand = notLive(pool(radii[idx])); auto = true; }
     var radius = radii[idx];
-    var picks = cand.slice(0, per);
+    live.forEach(function (x) { x.online = true; x.why = '在线，能当场决定 · ' + x.why; });
+    var picks = live.concat(cand).slice(0, per);
     var where = pk ? pk.name : '取件点';
     function sp(r) { return r >= FULL ? '全校' : ' ' + r + ' 米'; }
     var note;
@@ -282,12 +288,13 @@
     else if (radius > prevR) note = '上一轮没人接，范围从' + sp(prevR) + ' 扩大到' + sp(radius) + (auto ? '（' + radiusText(baseR) + '内已问完）' : '');
     else note = '已是' + sp(radius) + '范围，继续问下一批';
     if (picks.length && picks.length < per) note += ' · 范围内只有 ' + picks.length + ' 位合适';
+    if (live.length) note += ' · 在线的 ' + live.length + ' 位优先';
 
     return {
       round: round, radius: radius, radiusText: radiusText(radius),
       prevRadius: prevR, widened: round > 1 ? radius > prevR : auto,
       picks: picks, note: note, exhausted: !picks.length,
-      pool: cand.length, skipped: ranked.filter(function (x) { return x.blockers.length; }).length,
+      pool: cand.length + live.length, online: live.length, skipped: ranked.filter(function (x) { return x.blockers.length; }).length,
       outside: open.length - cand.length
     };
   }

@@ -248,3 +248,18 @@ test('协议文档覆盖代码里的全部消息类型与信封字段', () => {
   A.PROTOCOL.types.forEach((t) => assert.ok(doc.includes('`' + t.type + '`'), '文档缺少类型 ' + t.type));
   Object.keys(A.PROTOCOL.envelope).forEach((k) => assert.ok(doc.includes('`' + k + '`'), '文档缺少字段 ' + k));
 });
+
+test('派单：开着页面的主人（三机同屏的林同学、陈同学）第 1 轮就会收到邀约', () => {
+  const online = new Set([ME, 'lin', 'chen']);
+  const hub = newHub({ isHuman: (id) => online.has(id), isOnline: (id) => online.has(id) });
+  const r = hub.publish(ME, demoTask(), T0);
+  assert.equal(r.ok, true);
+  let now = T0;
+  for (let i = 0; i < 10; i++) { now += 400; hub.tick(now); }
+  const th = hub.state.threads[r.thread.id];
+  assert.deepEqual(th.rounds[0].picks.slice(0, 2).map((p) => p.id), ['lin', 'chen']);
+  const offered = th.log.filter((m) => m.type === 'task.offer').map((m) => m.to);
+  assert.ok(offered.includes('tt:lin') && offered.includes('tt:chen'), '两部在线手机都收到 task.offer：' + offered.join(','));
+  // 两位在线主人都要亲自决定（不被模拟）
+  assert.ok(A.asksOf(hub.state, 'lin').length === 1 && A.asksOf(hub.state, 'chen').length === 1);
+});

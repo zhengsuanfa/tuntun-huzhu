@@ -123,6 +123,7 @@
     if (opts.timing) for (k in opts.timing) T[k] = opts.timing[k];
     var s = opts.state || createState(opts);
     var isHuman = opts.isHuman || function () { return false; };
+    var isOnline = opts.isOnline || function () { return false; }; // 此刻开着页面的主人：派单时优先问
     var listeners = [];
     var guards = {}; // 非序列化缓存：每位主人的隐私守卫（含频率计数）
     var creditCache = null;
@@ -283,7 +284,8 @@
       if (r === 1 && th.task.invite) {
         res = { radius: 0, widened: false, note: '主人指定邀请', picks: th.task.invite.map(function (id) { return { id: id, why: '主人指定邀请（再请 TA 帮忙）', score: 1 }; }) };
       }
-      if (!res) try { res = M && M.pickRound ? M.pickRound(th.task, publicPeople(), { credit: creditMap(), now: now }, r, th.asked.slice()) : null; } catch (e) { res = null; }
+      var live = publicPeople().filter(function (p) { return p.id !== th.requester && isOnline(p.id); }).map(function (p) { return p.id; });
+      if (!res) try { res = M && M.pickRound ? M.pickRound(th.task, publicPeople(), { credit: creditMap(), now: now, prefer: live }, r, th.asked.slice()) : null; } catch (e) { res = null; }
       if (!res) res = fallbackPick(th.task, publicPeople(), r, th.asked);
       var picks = (res.picks || []).filter(function (p) { return p.id !== th.requester && th.asked.indexOf(p.id) < 0; }).slice(0, 3);
       th.round = r;

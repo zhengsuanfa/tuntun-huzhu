@@ -103,16 +103,20 @@ function createBus(opts = {}) {
   const feeds = new Set(); // 演示台监视器
   const lastSeen = {}; // owner -> ts（断线宽限）
   const simulate = () => (typeof opts.simulate === 'function' ? opts.simulate() : opts.simulate !== false);
+  // 此刻开着页面（或刚断线、在重连宽限内）的主人：派单时优先问 TA
+  const isOnline = (id) => {
+    for (const c of clients) if (c.owners.includes(id)) return true;
+    return !!(lastSeen[id] && now() - lastSeen[id] < HUMAN_GRACE_MS);
+  };
   const isHuman = (id) => {
     const p = W.get(id);
     if (p && p.registered) return true; // 注册的真实同学从不被模拟：要主人决定的事一直等 TA 上线处理
     if (!simulate()) return true; // 关闭模拟：所有人都等主人亲自决定
-    for (const c of clients) if (c.owners.includes(id)) return true;
-    return lastSeen[id] && now() - lastSeen[id] < HUMAN_GRACE_MS;
+    return isOnline(id);
   };
   const store = opts.store || null;
   function freshCore(state) {
-    const h = A.createHub({ seed: 'tuntun-demo', isHuman, timing: opts.timing, state: state || undefined });
+    const h = A.createHub({ seed: 'tuntun-demo', isHuman, isOnline, timing: opts.timing, state: state || undefined });
     W.CLASSMATES.forEach((c) => h.addPerson(c.id)); // 每位同学（含注册的）都有账户
     return h;
   }

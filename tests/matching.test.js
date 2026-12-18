@@ -202,3 +202,22 @@ test('红线：只用虚构同学；金额只写积分', () => {
   const text = JSON.stringify(b) + M.report([1]);
   assert.doesNotMatch(text, /[¥￥]|元|人民币|微信支付|充值|提现|银行卡/);
 });
+
+test('在线的主人优先问：只限没有硬性冲突的，名额仍是每轮 3 位，其余按综合分补', () => {
+  const t = task({ kind: '带饭', item: '鸡腿饭', pickup: 'canteen1', dropoff: 'east_pickup', fee: 3, deadlineMin: 90, requester: 'xiaohe' });
+  const base = M.pickRound(t, W.CLASSMATES, {}, 1, []);
+  assert.ok(!base.picks.some((x) => x.id === 'chen'), '前提：不优先时第 1 轮问不到陈同学');
+  const pr = M.pickRound(t, W.CLASSMATES, { prefer: ['lin', 'chen'] }, 1, []);
+  assert.deepEqual(pr.picks.slice(0, 2).map((x) => x.id), ['lin', 'chen']);
+  assert.strictEqual(pr.picks.length, 3);
+  assert.ok(pr.picks[0].online && /在线/.test(pr.picks[0].why));
+  assert.match(pr.note, /在线的 2 位优先/);
+  // 第 3 个名额照旧给不在线、排名最高的
+  assert.strictEqual(pr.picks[2].id, base.picks.find((x) => x.id !== 'lin' && x.id !== 'chen').id);
+  // 在线但被自己的规则挡掉（全程超出 TA 设的 900 米）：仍然不打扰
+  const far = task({ kind: '快递', pickup: 'north_gate', dropoff: 'teach_a', fee: 3, deadlineMin: 90, requester: 'xiaohe' });
+  assert.ok(M.rank(far, W.CLASSMATES, { radius: 99999 }).find((x) => x.id === 'chen').blockers.length, '前提：陈同学对这单有硬性冲突');
+  assert.ok(!M.pickRound(far, W.CLASSMATES, { prefer: ['chen'] }, 1, []).picks.some((x) => x.id === 'chen'));
+  // 问过的不再问
+  assert.ok(!M.pickRound(t, W.CLASSMATES, { prefer: ['lin', 'chen'] }, 2, pr.picks.map((x) => x.id)).picks.some((x) => x.id === 'lin' || x.id === 'chen'));
+});
