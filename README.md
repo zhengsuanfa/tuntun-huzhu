@@ -15,7 +15,7 @@
 
 ```bash
 cd tuntun
-npm start          # 服务模式：http://127.0.0.1:8616/   演示导航：/guide.html   三机演示台：/demo.html   管理后台：/admin.html
+npm start          # 服务模式：http://127.0.0.1:8616/   演示导航：/guide.html   三机演示台：/demo.html   管理后台：/admin.html   技术架构图：/architecture.html
 npm test           # 全部单测（node --test）
 npm run backup     # 备份数据库到 data/backups/
 npm run e2e        # 三部无头手机走完一单（#11），再验注册登录、服务端担保台、管理后台（39 项）
@@ -100,6 +100,7 @@ src/core/             引擎：a2a  parse  world  privacy  escrow  credit  match
 src/ui/               shell（路由/组件）  client（TT.hub：服务/单机两种模式）  pages/*（各题页面）
 src/styles/           tt.css 设计系统（来自 Figma 高保真原型） + app.css + pages/*.css
 admin.html            管理后台（src/admin/、src/styles/admin.css）
+architecture.html     技术架构图：总体架构、一单时序、请求鉴权、模型接入、数据库、部署、测试
 server/               零依赖 Node 服务：静态托管 + /api/a2a/*（豚豚总线、SSE） + /api/ai/*（SAIG）
   db/                 SQLite：迁移、事务、备份（index.js）；A2A 状态写穿持久化（hubstore.js）
   auth.js app.js      账号、会话、登录限流；/api/auth/*、/api/escrow/*（#13 服务端记账）

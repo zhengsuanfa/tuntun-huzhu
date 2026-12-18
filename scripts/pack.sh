@@ -40,7 +40,7 @@ TASKS = {
 }
 only = [a for a in sys.argv[1:] if a in TASKS] or list(TASKS)
 
-COMMON_FILES = ['README.md', 'index.html', 'demo.html', 'guide.html', 'admin.html', 'package.json', 'package-lock.json', '.env.example', '.gitignore', '.dockerignore', 'Dockerfile']
+COMMON_FILES = ['README.md', 'index.html', 'demo.html', 'guide.html', 'admin.html', 'architecture.html', 'package.json', 'package-lock.json', '.env.example', '.gitignore', '.dockerignore', 'Dockerfile']
 COMMON_DIRS = ['assets', 'src', 'server', 'scripts', 'tests', 'prototype', 'docs']
 SKIP_DIRS = {'node_modules', 'evidence', 'tmp', '.git', 'dev', '__pycache__', 'data', 'backups'}
 PROTO_REFS = set(re.findall(r'ref/([0-9]+\.png)', open(os.path.join(ROOT, 'prototype', 'index.html'), encoding='utf-8').read())) if os.path.exists(os.path.join(ROOT, 'prototype', 'index.html')) else set()

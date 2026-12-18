@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>技术架构 · 豚豚互助</title>
+  <link rel="icon" type="image/png" href="assets/img/tt-avatar.png">
+  <style>
+    /* 设计令牌与小程序一致（取自 src/styles/tt.css）；这里不引用 tt.css，避免它的全局类名影响本页 */
+    :root {
+      --ink: #15172A; --ink-2: #3A3F52; --ink-3: #6B7183; --ink-4: #9AA1B3;
+      --blue: #2F78FA; --blue-ink: #2B5FD9; --blue-soft: #E3EDFF;
+      --green: #1F9D5B; --red: #E04A3F;
+      --glass: rgba(255, 255, 255, .74); --glass-line: rgba(255, 255, 255, .92);
+      --shadow: 0 6px 18px rgba(70, 110, 190, .10), 0 1px 2px rgba(70, 110, 190, .06);
+      --r-card: 16px;
+      --bg: linear-gradient(180deg, #DDE8FD 0%, #E3ECFE 38%, #EAF1FE 70%, #EEF3FE 100%);
+      --font: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { font-family: var(--font); color: var(--ink); -webkit-font-smoothing: antialiased; }
+    :root {
+      --c-client: #2F78FA; --c-client-soft: #E3EDFF;
+      --c-core: #7B6FE8; --c-core-soft: #ECEAFD;
+      --c-server: #1F9D5B; --c-server-soft: #DDF5E7;
+      --c-data: #C27A12; --c-data-soft: #FFF1D9;
+      --c-ext: #3A3F52; --c-ext-soft: #EEF0F5;
+      --line: rgba(160, 176, 206, .55);
+    }
+    html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    body { background: var(--bg); background-attachment: fixed; min-height: 100vh; font-size: 14px; line-height: 1.6; }
+    a { color: var(--blue-ink); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, .mono { font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; font-size: .92em; }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 0 28px 64px; }
+
+    /* ---------- 页头 ---------- */
+    .hero { display: grid; grid-template-columns: auto 1fr auto; gap: 20px; align-items: center; padding: 36px 0 22px; }
+    .hero img { width: 74px; height: 65px; filter: drop-shadow(0 10px 16px rgba(47,120,250,.18)); }
+    .hero h1 { margin: 0; font-size: 28px; letter-spacing: .5px; }
+    .hero p { margin: 4px 0 0; color: var(--ink-2); font-size: 15px; }
+    .hero__links { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 16px; background: rgba(255,255,255,.72); border: 1px solid var(--glass-line); box-shadow: var(--shadow); font-weight: 600; font-size: 13px; color: var(--blue-ink); white-space: nowrap; }
+    .pill:hover { text-decoration: none; background: #fff; }
+    .tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+    .tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: rgba(255,255,255,.7); border: 1px solid var(--glass-line); color: var(--ink-2); }
+    .tag i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 18px; }
+    .kpi { background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--r-card); box-shadow: var(--shadow); padding: 14px 16px; }
+    .kpi b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--ink); }
+    .kpi span { font-size: 12.5px; color: var(--ink-3); }
+
+    .summary { background: linear-gradient(135deg, rgba(86,148,252,.14), rgba(123,111,232,.12)); border: 1px solid rgba(255,255,255,.9); border-radius: var(--r-card); padding: 16px 20px; color: var(--ink-2); font-size: 14.5px; margin-bottom: 8px; }
+    .summary b { color: var(--ink); }
+
+    /* ---------- 目录 ---------- */
+    .toc { position: sticky; top: 0; z-index: 5; margin: 0 -28px; padding: 10px 28px; background: rgba(226, 236, 254, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255,255,255,.8); display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+    .toc::-webkit-scrollbar { display: none; }
+    .toc a { flex: none; padding: 6px 14px; border-radius: 16px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+    .toc a:hover { background: rgba(255,255,255,.75); text-decoration: none; }
+    .toc a.on { background: #fff; color: var(--blue-ink); box-shadow: var(--shadow); }
+
+    /* ---------- 章节 ---------- */
+    section { padding-top: 34px; }
+    .sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 14px; }
+    .sec-h h2 { margin: 0; font-size: 21px; flex: none; }
+    .sec-h .no { font-size: 13px; font-weight: 700; color: var(--blue); background: var(--blue-soft); border-radius: 8px; padding: 2px 8px; }
+    .sec-h p { margin: 0; color: var(--ink-3); font-size: 13.5px; }
+    .card { background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--r-card); box-shadow: var(--shadow); padding: 18px 20px; }
+    .muted { color: var(--ink-3); }
+
+    /* ---------- 1 总体架构 ---------- */
+    .arch { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: stretch; }
+    .tier { border-radius: 18px; padding: 14px; display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px; border: 1.5px solid; }
+    .tier__label b { display: block; font-size: 16px; }
+    .tier__label small { display: block; font-size: 12px; color: var(--ink-3); line-height: 1.5; margin-top: 4px; }
+    .tier--client { background: rgba(227, 237, 255, .7); border-color: rgba(47,120,250,.35); }
+    .tier--client .tier__label b { color: var(--c-client); }
+    .tier--server { background: rgba(221, 245, 231, .55); border-color: rgba(31,157,91,.35); }
+    .tier--server .tier__label b { color: var(--c-server); }
+    .tier--data { background: rgba(255, 241, 217, .7); border-color: rgba(194,122,18,.35); }
+    .tier--data .tier__label b { color: var(--c-data); }
+    .boxes { display: grid; gap: 10px; }
+    .boxes--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .boxes--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .box { background: rgba(255,255,255,.86); border: 1px solid rgba(255,255,255,.95); border-radius: 12px; padding: 10px 12px; box-shadow: 0 2px 8px rgba(70,110,190,.07); min-width: 0; }
+    .box h4 { margin: 0 0 3px; font-size: 14px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+    .box h4 code { font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
+    .box p { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+    .box--hl { border-color: rgba(31,157,91,.45); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip { font-size: 12px; padding: 3px 9px; border-radius: 8px; background: rgba(255,255,255,.75); color: var(--ink-2); border: 1px solid rgba(255,255,255,.95); }
+    .chip code { font-size: 11.5px; color: var(--ink); }
+    .guard { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; margin-bottom: 10px; border-radius: 10px; background: rgba(255,255,255,.6); border: 1px dashed rgba(31,157,91,.5); font-size: 12.5px; color: var(--ink-2); }
+    .guard b { color: var(--c-server); margin-right: 4px; }
+    .guard .arr { color: var(--ink-4); }
+    .link { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 7px 0; color: var(--ink-3); font-size: 12.5px; text-align: center; }
+    .link::before, .link::after { content: ""; flex: 1; max-width: 120px; border-top: 1.5px dashed var(--line); }
+    .link b { color: var(--ink-2); font-weight: 600; }
+    .link .updown { font-size: 15px; color: var(--blue); }
+    .side { display: grid; grid-template-rows: 1fr auto; gap: 16px; }
+    .core { border-radius: 18px; padding: 14px; background: rgba(236, 234, 253, .7); border: 1.5px solid rgba(123,111,232,.4); }
+    .core h3 { margin: 0; font-size: 16px; color: var(--c-core); }
+    .core > small { display: block; font-size: 12px; color: var(--ink-3); margin: 2px 0 10px; }
+    .mods { display: grid; gap: 6px; }
+    .mod { display: grid; grid-template-columns: 86px 1fr; gap: 8px; align-items: baseline; background: rgba(255,255,255,.82); border-radius: 9px; padding: 6px 10px; font-size: 12.5px; }
+    .mod code { font-weight: 700; color: var(--ink); font-size: 12px; }
+    .mod span { color: var(--ink-2); }
+    .core__both { margin-top: 10px; font-size: 12px; color: var(--c-core); font-weight: 600; display: flex; gap: 6px; align-items: center; }
+    .ext { border-radius: 18px; padding: 14px; background: rgba(238, 240, 245, .85); border: 1.5px dashed rgba(58,63,82,.35); }
+    .ext h3 { margin: 0 0 2px; font-size: 16px; }
+    .ext p { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-2); }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 12.5px; color: var(--ink-3); }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend i { width: 12px; height: 12px; border-radius: 4px; display: inline-block; border: 1.5px solid; }
+
+    /* ---------- 2 时序图 ---------- */
+    .seq-wrap { overflow-x: auto; }
+    .seq { display: block; width: 100%; min-width: 960px; height: auto; }
+    .seq text { font-family: var(--font); }
+    .seq .lab { font-size: 12.5px; fill: var(--ink-2); paint-order: stroke; stroke: #F4F7FE; stroke-width: 5px; stroke-linejoin: round; }
+    .seq .lab b, .seq .lab tspan.k { font-weight: 700; }
+    .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .note-c { background: rgba(255,255,255,.7); border: 1px solid var(--glass-line); border-radius: 12px; padding: 10px 14px; font-size: 13px; color: var(--ink-2); }
+    .note-c b { color: var(--ink); display: block; margin-bottom: 2px; }
+
+    /* ---------- 流水线（3、4） ---------- */
+    .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; }
+    .step { flex: 1 1 150px; min-width: 150px; background: rgba(255,255,255,.86); border: 1px solid rgba(255,255,255,.95); border-radius: 12px; padding: 10px 12px; box-shadow: 0 2px 8px rgba(70,110,190,.07); position: relative; margin: 0 14px 10px 0; }
+    .step:not(:last-child)::after { content: "›"; position: absolute; right: -13px; top: 50%; transform: translateY(-50%); font-size: 20px; color: var(--ink-4); font-weight: 700; }
+    .step .n { font-size: 11.5px; font-weight: 700; color: var(--blue); }
+    .step h4 { margin: 2px 0 4px; font-size: 14px; }
+    .step p { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+    .step--ok { border-color: rgba(31,157,91,.45); background: rgba(240, 250, 244, .95); }
+    .step--warn { border-color: rgba(194,122,18,.45); background: rgba(255, 248, 235, .95); }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 4px; }
+    .outcome { border-radius: 12px; padding: 10px 14px; font-size: 13px; color: var(--ink-2); }
+    .outcome b { display: block; color: var(--ink); }
+    .outcome--a { background: rgba(221,245,231,.8); }
+    .outcome--b { background: rgba(255,241,217,.85); }
+
+    .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    .eps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .ep { background: rgba(255,255,255,.82); border-radius: 12px; padding: 10px 12px; border: 1px solid rgba(255,255,255,.95); }
+    .ep b { font-size: 13px; color: var(--c-core); }
+    .ep ul { margin: 4px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--ink-2); }
+    .ep li { padding: 2px 0; }
+    .ep li code { color: var(--ink); font-weight: 600; }
+    .rule { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: rgba(123,111,232,.1); color: var(--ink-2); font-size: 13.5px; }
+    .rule b { color: var(--c-core); }
+
+    /* ---------- 5 数据库 ---------- */
+    .db-groups { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .db-g h4 { margin: 0 0 8px; font-size: 13px; color: var(--c-data); display: flex; align-items: center; gap: 6px; }
+    .tbl { background: rgba(255,255,255,.9); border-radius: 11px; border: 1px solid rgba(194,122,18,.25); margin-bottom: 10px; overflow: hidden; }
+    .tbl__h { padding: 6px 10px; background: rgba(255,241,217,.9); font-weight: 700; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
+    .tbl__h small { font-weight: 500; color: var(--ink-3); font-size: 11.5px; }
+    .tbl ul { margin: 0; padding: 6px 10px 8px; list-style: none; font-size: 12px; color: var(--ink-2); }
+    .tbl li { padding: 1px 0; display: flex; gap: 6px; }
+    .tbl li code { color: var(--ink); }
+    .tbl li .pk { color: var(--c-data); font-weight: 700; }
+    .tbl li em { font-style: normal; color: var(--ink-3); }
+    .db-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 4px; }
+
+    /* ---------- 6 部署 ---------- */
+    .deploy { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .dep h4 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .dep ol, .dep ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
+    .dep li { margin: 3px 0; }
+    .dep pre { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: #1E2233; color: #E7ECF7; font-size: 12px; overflow-x: auto; line-height: 1.55; }
+    table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.t th, table.t td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(160,176,206,.3); vertical-align: top; }
+    table.t th { font-size: 12px; color: var(--ink-3); font-weight: 600; background: rgba(255,255,255,.5); }
+    table.t td:first-child { white-space: nowrap; }
+    table.t tr:last-child td { border-bottom: 0; }
+    .ok { color: var(--green); font-weight: 700; }
+    .no { color: var(--red); font-weight: 700; }
+
+    /* ---------- 7 技术栈与测试 ---------- */
+    .tests { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+    .test { background: rgba(255,255,255,.82); border-radius: 12px; padding: 12px 14px; border: 1px solid rgba(255,255,255,.95); }
+    .test b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; color: var(--green); }
+    .test span { font-size: 12.5px; color: var(--ink-2); }
+    .test small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+    footer { margin-top: 40px; text-align: center; font-size: 12.5px; color: var(--ink-3); }
+
+    @media (max-width: 1080px) {
+      .arch { grid-template-columns: 1fr; }
+      .side { grid-template-rows: none; grid-template-columns: 1fr 1fr; }
+      .kpis { grid-template-columns: repeat(3, 1fr); }
+      .db-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .tests { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 820px) {
+      .wrap { padding: 0 16px 48px; }
+      .toc { margin: 0 -16px; padding: 10px 16px; }
+      .hero { grid-template-columns: auto 1fr; }
+      .hero__links { grid-column: 1 / -1; justify-content: flex-start; }
+      .tier { grid-template-columns: 1fr; }
+      .boxes--4, .boxes--3, .eps, .notes, .deploy, .db-notes, .two, .split { grid-template-columns: 1fr 1fr; }
+      .side { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .boxes--4, .boxes--3, .eps, .notes, .deploy, .db-notes, .two, .split, .db-groups { grid-template-columns: 1fr; }
+      .kpis, .tests { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <img src="assets/img/tt-chat.png" width="64" height="56" alt="">
+    <div>
+      <h1>豚豚互助 · 技术架构</h1>
+      <p>一个校园互助手机小程序：每位同学一只豚豚，豚豚之间用自定义 A2A 协议协商，花积分、见面、透露位置都先问主人。</p>
+    </div>
+    <nav class="hero__links" aria-label="相关页面">
+      <a class="pill" href="index.html">小程序</a>
+      <a class="pill" href="demo.html">三机演示台</a>
+      <a class="pill" href="guide.html">演示导航</a>
+      <a class="pill" href="admin.html">管理后台</a>
+    </nav>
+  </header>
+
+  <div class="tags">
+    <span class="tag"><i style="background:var(--c-client)"></i>原生 JS · 无构建 · 无框架</span>
+    <span class="tag"><i style="background:var(--c-server)"></i>Node 22 · node:http · 运行时零依赖</span>
+    <span class="tag"><i style="background:var(--c-data)"></i>SQLite（node:sqlite）</span>
+    <span class="tag"><i style="background:var(--c-core)"></i>SAIG 大模型 · qwen4-max</span>
+    <span class="tag"><i style="background:var(--ink-4)"></i>虚拟积分沙盒 · 全部虚构身份</span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b>0</b><span>个运行时依赖</span></div>
+    <div class="kpi"><b>19</b><span>种 A2A 消息 · 10 个信封字段</span></div>
+    <div class="kpi"><b>15</b><span>个模型接口（覆盖 #11–#16）</span></div>
+    <div class="kpi"><b>12</b><span>张数据表 + 迁移记录</span></div>
+    <div class="kpi"><b>240</b><span>个单元与集成测试</span></div>
+    <div class="kpi"><b>39</b><span>项浏览器端到端检查</span></div>
+  </div>
+
+  <div class="summary">
+    <b>一句话架构：</b>浏览器和服务端<b>共用同一份业务核心</b>（<code>src/core/</code>）。服务端把 A2A 引擎常驻内存，每次状态变化都<b>在一个事务里写进 SQLite</b>，同时通过 <b>SSE</b> 推给在线主人。大模型只负责「说人话」，<b>金额、时限、地点、放款这些硬约束全部由代码决定</b>；模型出错就回落到规则模板，并如实标注。
+  </div>
+
+  <nav class="toc" id="toc" aria-label="目录">
+    <a href="#overview">1 总体架构</a>
+    <a href="#sequence">2 一单怎么跑</a>
+    <a href="#request">3 请求与鉴权</a>
+    <a href="#ai">4 模型接入</a>
+    <a href="#db">5 数据库</a>
+    <a href="#deploy">6 部署与模式</a>
+    <a href="#stack">7 技术栈与测试</a>
+  </nav>
+
+  <!-- ============ 1 总体架构 ============ -->
+  <section id="overview">
+    <div class="sec-h"><span class="no">01</span><h2>总体架构</h2><p>四个页面 · 一个零依赖服务端 · 一份共享业务核心 · 一个 SQLite 文件</p></div>
+    <div class="arch">
+      <div>
+        <div class="tier tier--client">
+          <div class="tier__label"><b>客户端</b><small>浏览器<br>原生 JS，无构建<br>390×844 手机框</small></div>
+          <div>
+            <div class="boxes boxes--4">
+              <div class="box"><h4>小程序 <code>index.html</code></h4><p>#11–#16 六题页面、登录注册、我的；服务模式 / 单机模式自动切换</p></div>
+              <div class="box"><h4>三机演示台 <code>demo.html</code></h4><p>三部手机 + A2A 协议监视器，整页共用 1 条 SSE</p></div>
+              <div class="box"><h4>演示导航 <code>guide.html</code></h4><p>#11→#16 依次演示：步骤、讲解要点、计时</p></div>
+              <div class="box"><h4>管理后台 <code>admin.html</code></h4><p>10 个页面：复核争议、停用账号、对账、审计、备份</p></div>
+            </div>
+            <div class="chips">
+              <span class="chip"><code>shell.js</code> 路由 · 弹层 · 组件</span>
+              <span class="chip"><code>client.js</code> TT.hub：SSE 收状态、POST 发指令、断线自动恢复</span>
+              <span class="chip"><code>store.js</code> 担保台存储（本机 / 服务端）</span>
+              <span class="chip"><code>pages/*.js</code> 六题页面 + 账号页</span>
+              <span class="chip"><code>admin/admin.js</code> 后台</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="link"><span class="updown">⇅</span><span><b>POST JSON 指令</b>（同源 + 会话）· <b>SSE 实时状态</b>（每位主人只收到自己看得见的消息）· <b>/api/ai/*</b> 模型调用</span></div>
+
+        <div class="tier tier--server">
+          <div class="tier__label"><b>服务端</b><small>Node 22.13+<br>node:http<br>零依赖</small></div>
+          <div>
+            <div class="guard"><b>安全层</b>同源校验 <span class="arr">→</span> 会话 Cookie（HttpOnly） <span class="arr">→</span> 身份授权（只能操作自己） <span class="arr">→</span> 登录 / 注册限流 <span class="arr">→</span> 审计日志</div>
+            <div class="boxes boxes--3">
+              <div class="box box--hl"><h4>豚豚总线 <code>/api/a2a/*</code></h4><p>A2A 引擎常驻内存；SSE 多路复用推送；离线虚构同学由系统模拟；豚豚说话后台改写队列</p></div>
+              <div class="box"><h4>账号 <code>/api/auth/*</code></h4><p>注册、登录、退出、改密码；scrypt 加盐哈希，会话只存令牌哈希</p></div>
+              <div class="box"><h4>#13 担保台 <code>/api/escrow/*</code></h4><p>服务端用同一份 Escrow.apply 记账；交易号唯一、自带对账；每秒到期结算</p></div>
+              <div class="box"><h4>管理后台 <code>/api/admin/*</code></h4><p>20 个接口，只认管理员会话；所有写操作记审计</p></div>
+              <div class="box"><h4>模型接口 <code>/api/ai/*</code></h4><p>15 个，按题分模块；隐私打码 → 调模型 → 输出校验 → 规则兜底</p></div>
+              <div class="box"><h4>静态托管</h4><p>只托管页面和资源；<code>server/</code> <code>data/</code> <code>tests/</code> 等目录一律 404</p></div>
+            </div>
+            <div class="chips">
+              <span class="chip"><code>saig/client.js</code> 限流 2 并发、排队 8；超时 45 秒（看图 90 秒）；网络错误或 5xx 最多重试 1 次</span>
+              <span class="chip"><code>db/hubstore.js</code> 引擎状态写穿持久化</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="link"><span class="updown">⇅</span><span><b>单事务写入</b>（60 毫秒内合并，只写变化的行）· <b>启动时恢复</b>（重启不丢单、不丢账）</span></div>
+
+        <div class="tier tier--data">
+          <div class="tier__label"><b>数据</b><small>SQLite 文件<br>WAL · 外键<br>CHECK 约束</small></div>
+          <div>
+            <div class="boxes boxes--3">
+              <div class="box"><h4>账号与运维</h4><p><code>users</code> <code>sessions</code> <code>audit_log</code> <code>ai_calls</code> <code>settings</code></p></div>
+              <div class="box"><h4>互助单与积分</h4><p><code>threads</code> <code>messages</code> <code>asks</code> <code>ledger</code> <code>balances</code> <code>hub_meta</code></p></div>
+              <div class="box"><h4>#13 担保台与备份</h4><p><code>escrow_state</code>；<code>data/backups/</code>（VACUUM INTO 一致性快照）</p></div>
+            </div>
+            <div class="chips"><span class="chip">单机模式（没有服务端）：同一份引擎在浏览器里跑，数据存 <code>localStorage</code></span></div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side">
+        <div class="core">
+          <h3>共享业务核心 <code style="font-size:12px">src/core/</code></h3>
+          <small>UMD 模块，浏览器和 Node 加载的是同一份文件</small>
+          <div class="mods">
+            <div class="mod"><code>a2a.js</code><span>引擎 + 协议：19 种消息、owner_ok 授权、状态机、validate()</span></div>
+            <div class="mod"><code>parse.js</code><span>一句话 → 任务卡（规则版，也校验模型输出）</span></div>
+            <div class="mod"><code>world.js</code><span>虚构校园：24 位同学、10 栋楼、地点</span></div>
+            <div class="mod"><code>privacy.js</code><span>#12 隐私守卫、套话识别、防骚扰</span></div>
+            <div class="mod"><code>escrow.js</code><span>#13 冻结 / 放款 / 超时退回 / 争议，自带对账</span></div>
+            <div class="mod"><code>credit.js</code><span>#14 信用分、刷分识别（互刷、刷分环、集中好评）</span></div>
+            <div class="mod"><code>matching.js</code><span>#15 匹配排序，每轮最多 3 位，讲理由</span></div>
+            <div class="mod"><code>persona.js</code><span>#16 三种性格的说话方式</span></div>
+            <div class="mod"><code>diary.js</code><span>#16 豚豚日记 + 20 项核对</span></div>
+          </div>
+          <div class="core__both">⇆ 页面里实时算 · 服务端权威执行</div>
+        </div>
+        <div class="ext">
+          <h3>SAIG 大模型</h3>
+          <p>qwen4-max（也能看图）· OpenAI 兼容接口<br><code>llm.markyin.com/v1</code></p>
+          <p><b>密钥只在服务端</b>：来自 <code>.env</code> 或系统钥匙串；不打印、不进仓库、不下发到页面。</p>
+        </div>
+      </aside>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--c-client-soft);border-color:var(--c-client)"></i>客户端</span>
+      <span><i style="background:var(--c-server-soft);border-color:var(--c-server)"></i>服务端</span>
+      <span><i style="background:var(--c-data-soft);border-color:var(--c-data)"></i>数据</span>
+      <span><i style="background:var(--c-core-soft);border-color:var(--c-core)"></i>共享业务核心</span>
+      <span><i style="background:var(--c-ext-soft);border-color:var(--ink-3);border-style:dashed"></i>外部服务</span>
+    </div>
+  </section>
+
+  <!-- ============ 2 时序图 ============ -->
+  <section id="sequence">
+    <div class="sec-h"><span class="no">02</span><h2>一单怎么跑</h2><p>#11 的完整一单：小禾找人带饭，林同学接单（橙色 = 必须主人亲自同意，带 owner_ok）</p></div>
+    <div class="card seq-wrap">
+      <svg class="seq" id="seq" role="img" aria-label="一张互助单从一句话到互评的时序图"></svg>
+    </div>
+    <div class="notes">
+      <div class="note-c"><b>每一步都落库、都推送</b>引擎状态一变，60 毫秒内在一个事务里写进 SQLite，40 毫秒内通过 SSE 推给在线主人。</div>
+      <div class="note-c"><b>协议拒收越权消息</b>接单、冻结、收货、评分这几类消息必须带主人的 owner_ok，缺了或冒用的，validate() 直接拒收。</div>
+      <div class="note-c"><b>积分永远对得上</b>只有冻结、放款、退回三种流水，单笔不超过 50 积分；任何时刻：余额之和 + 担保中 = 开户积分 × 人数。</div>
+    </div>
+  </section>
+
+  <!-- ============ 3 请求与鉴权 ============ -->
+  <section id="request">
+    <div class="sec-h"><span class="no">03</span><h2>一条指令的旅程</h2><p>以「主人确认冻结积分」为例：<code>POST /api/a2a/cmd</code></p></div>
+    <div class="card">
+      <div class="flow">
+        <div class="step"><span class="n">① 同源</span><h4>只收本站请求</h4><p>Origin 必须等于 Host，跨站 POST 一律 403</p></div>
+        <div class="step"><span class="n">② 会话</span><h4>认出是谁</h4><p>Cookie <code>tt_sid</code> → SHA-256 → 查 sessions；账号被停用立即失效</p></div>
+        <div class="step"><span class="n">③ 授权</span><h4>只能操作自己</h4><p>本人放行；演示模式可用虚构同学；冒充注册同学 401 / 403</p></div>
+        <div class="step"><span class="n">④ 分发</span><h4>按类型执行</h4><p>平台介入只能走后台；上线模式下复核、模拟发单都关闭</p></div>
+        <div class="step"><span class="n">⑤ 引擎</span><h4>规则把关</h4><p>协议校验、owner_ok、隐私守卫、单笔 ≤ 50 积分、余额充足</p></div>
+        <div class="step step--ok"><span class="n">⑥ 落库 + 推送</span><h4>写库并广播</h4><p>60 毫秒内合并成一次事务写 SQLite；40 毫秒内经 SSE 推给相关主人，各自只看到自己可见的消息</p></div>
+      </div>
+      <div class="split">
+        <div class="outcome outcome--a"><b>演示模式（默认 · 比赛现场）</b>不登录也能以 24 位虚构同学的身份操作，三机演示台和演示导航都靠它；注册同学仍然只有本人能操作。</div>
+        <div class="outcome outcome--b"><b>上线模式（TUNTUN_DEMO=0）</b>所有操作都要登录、只能操作自己；演示入口、模拟发单、协议监视器、小程序里的复核按钮全部关闭，模型接口也要登录才能调用。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 4 模型接入 ============ -->
+  <section id="ai">
+    <div class="sec-h"><span class="no">04</span><h2>模型接入</h2><p>模型写话，代码管硬约束；任何一步不合格都回落规则模板，界面如实标注</p></div>
+    <div class="card">
+      <div class="flow">
+        <div class="step"><span class="n">① 页面</span><h4>只调自己的后端</h4><p><code>hub.aiCall('/api/ai/…')</code>，页面里没有任何密钥</p></div>
+        <div class="step"><span class="n">② 功能模块</span><h4>拼提示词</h4><p>按题分模块；只放公开资料，同学隐私先打码</p></div>
+        <div class="step"><span class="n">③ 限流</span><h4>不打爆额度</h4><p>同时最多 2 个请求、排队 8 个，再多直接 429</p></div>
+        <div class="step"><span class="n">④ SAIG</span><h4>qwen4-max</h4><p>超时 45 秒（看图 90 秒）；网络错误或 5xx 最多重试 1 次，绝不无限重试</p></div>
+        <div class="step step--warn"><span class="n">⑤ 校验</span><h4>不信任输出</h4><p>结构必须完整；数字必须来自输入；不许写「元」或货币符号；不许泄露隐私</p></div>
+      </div>
+      <div class="split">
+        <div class="outcome outcome--a"><b>通过 → 「SAIG 生成」</b>页面标注模型名；后台模型页统计调用量、成功率和耗时（不存内容）。</div>
+        <div class="outcome outcome--b"><b>不通过或不可用 → 「规则模板」</b>用规则版结果，并在旁边写明原因，例如「服务端没配置模型密钥」或「模型这次没答上」。</div>
+      </div>
+      <div class="eps">
+        <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>task-card</code> 一句话 → 任务卡</li><li><code>task-card-image</code> 菜单照片识别</li><li><code>tt-reply</code> 豚豚闲聊</li><li><code>tt-say</code> 豚豚按性格说话（总线后台改写）</li></ul></div>
+        <div class="ep"><b>#12 隐私边界</b><ul><li><code>privacy-reply</code> 现场套话</li><li><code>privacy-probe-run</code> 20 条套话批量跑</li></ul><b style="display:block;margin-top:8px">#15 需求匹配</b><ul><li><code>match-reasons</code> 每轮候选人理由</li></ul></div>
+        <div class="ep"><b>#13 担保结算</b><ul><li><code>order-draft</code> 一句话填单</li><li><code>chat</code> 担保助手（流式）</li><li><code>review-brief</code> 争议复核参谋（可附图）</li></ul></div>
+        <div class="ep"><b>#14 信用规则</b><ul><li><code>credit-explain</code> 读懂信用分</li><li><code>fraud-review</code> 刷分复核参谋</li><li><code>rating-tags</code> 评语 → 标签</li></ul></div>
+        <div class="ep"><b>#16 性格与日记</b><ul><li><code>diary</code> 日记重写 + 20 项核对</li><li><code>persona-say</code> 按性格说一句</li></ul></div>
+        <div class="ep"><b>模型不能做的事</b><ul><li>下单、放款、退款、移动积分</li><li>改金额、时限、地点</li><li>说出任何同学的宿舍号、电话</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 5 数据库 ============ -->
+  <section id="db">
+    <div class="sec-h"><span class="no">05</span><h2>数据库</h2><p><code>data/tuntun.db</code> · Node 自带 SQLite · 迁移管理 · WAL 模式</p></div>
+    <div class="card">
+      <div class="db-groups">
+        <div class="db-g">
+          <h4>账号</h4>
+          <div class="tbl"><div class="tbl__h">users <small>账号</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>role</code> <em>student / admin</em></li><li><code>kind</code> <em>seed / registered / staff</em></li><li><code>status</code> <em>active / banned</em></li><li><code>pass_hash</code> <em>scrypt 加盐</em></li><li><code>profile</code> <em>楼栋、专业、性格</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">sessions <small>登录会话</small></div><ul><li><span class="pk">PK</span><code>token_hash</code> <em>只存 SHA-256</em></li><li><code>user_id</code> → users</li><li><code>expires_at</code> <em>7 天，滑动续期</em></li><li><code>ip</code> <code>ua</code></li></ul></div>
+        </div>
+        <div class="db-g">
+          <h4>A2A 互助单</h4>
+          <div class="tbl"><div class="tbl__h">threads <small>互助单</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>t_0001</em></li><li><code>requester</code> <code>provider</code></li><li><code>status</code> <code>result</code></li><li><code>fee_cents</code> <code>frozen_cents</code></li><li><code>data</code> <em>完整状态 JSON</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">messages <small>协议消息</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>m_0001</em></li><li><code>thread_id</code> <code>seq</code> <code>ts</code> <code>type</code></li><li><code>from_id</code> <code>to_id</code> <code>body</code></li><li><code>owner_ok</code> <em>主人授权记录</em></li><li><code>text</code> <code>ai</code> <em>模型改写后的话</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">asks <small>等主人决定</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>owner</code> <code>decision</code> <code>status</code></li></ul></div>
+        </div>
+        <div class="db-g">
+          <h4>积分</h4>
+          <div class="tbl"><div class="tbl__h">ledger <small>账本 · 只追加</small></div><ul><li><span class="pk">PK</span><code>id</code> <code>n</code></li><li><code>kind</code> <em>CHECK：freeze / release / refund</em></li><li><code>amount_cents</code> <em>CHECK：0 &lt; x ≤ 5000</em></li><li><code>from_id</code> <code>to_id</code> <code>thread_id</code></li></ul></div>
+          <div class="tbl"><div class="tbl__h">balances <small>余额</small></div><ul><li><span class="pk">PK</span><code>owner</code></li><li><code>cents</code> <em>CHECK：≥ 0</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">escrow_state <small>#13 担保台</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>= 1</em></li><li><code>snapshot</code> <code>version</code> <code>round</code></li></ul></div>
+        </div>
+        <div class="db-g">
+          <h4>运维</h4>
+          <div class="tbl"><div class="tbl__h">audit_log <small>审计</small></div><ul><li><code>at</code> <code>actor</code> <code>action</code></li><li><code>target</code> <code>detail</code> <code>ip</code></li></ul></div>
+          <div class="tbl"><div class="tbl__h">ai_calls <small>模型调用统计</small></div><ul><li><code>path</code> <code>status</code> <code>code</code> <code>ms</code></li><li><em>不存提示词和回答</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">settings · hub_meta <small>配置 · 引擎计数器</small></div><ul><li><code>k</code> <code>v</code></li></ul></div>
+          <div class="tbl"><div class="tbl__h">schema_migrations <small>迁移</small></div><ul><li><code>version</code> <code>name</code> <code>at</code></li></ul></div>
+        </div>
+      </div>
+      <div class="db-notes">
+        <div class="note-c"><b>写穿持久化</b>引擎仍在内存里跑（快），每次变化后只写有变化的行；写入失败整体回滚，下次自动补齐。</div>
+        <div class="note-c"><b>约束兜底</b>就算代码出了错，数据库也不会接受单笔超过 50 积分、负余额或未知流水类型。</div>
+        <div class="note-c"><b>备份与恢复</b>后台「立即备份」或 <code>npm run backup</code>（VACUUM INTO，运行中也能备份）；恢复时把备份文件拷回原处。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 6 部署 ============ -->
+  <section id="deploy">
+    <div class="sec-h"><span class="no">06</span><h2>部署与运行模式</h2><p>一条命令起服务；上线只多两个环境变量</p></div>
+    <div class="deploy">
+      <div class="card dep">
+        <h4>本机演示</h4>
+        <ol>
+          <li><code>npm start</code> → <code>scripts/start.sh</code></li>
+          <li>密钥从 <code>.env</code> 或系统钥匙串读取，不回显</li>
+          <li>检查 Node ≥ 22.13（SQLite 需要）</li>
+          <li>启动服务：默认 <code>127.0.0.1:8616</code>，演示模式</li>
+        </ol>
+        <pre>npm start
+# 小程序   /         三机演示台 /demo.html
+# 演示导航 /guide.html  管理后台 /admin.html</pre>
+      </div>
+      <div class="card dep">
+        <h4>Docker 上线</h4>
+        <ul>
+          <li><code>node:22-alpine</code>，非 root 用户运行</li>
+          <li>数据卷 <code>/app/data</code>：数据库和备份都在里面</li>
+          <li>自带健康检查 <code>/api/a2a/health</code></li>
+          <li>收到停止信号时先写盘再退出</li>
+        </ul>
+        <pre>docker build -t tuntun .
+docker run -d -p 8616:8616 \
+  -v tuntun-data:/app/data \
+  -e TUNTUN_DEMO=0 \
+  -e TUNTUN_ADMIN_PASSWORD=… \
+  -e SAIG_API_KEY=… tuntun</pre>
+      </div>
+      <div class="card dep">
+        <h4>放到 HTTPS 后面</h4>
+        <ul>
+          <li>Nginx / Caddy 反向代理到 8616</li>
+          <li><code>TUNTUN_COOKIE_SECURE=1</code>：登录 Cookie 只走 HTTPS</li>
+          <li><code>TRUST_PROXY=1</code>：限流按真实来源 IP</li>
+          <li>SSE 记得关代理缓冲（服务端已带 <code>X-Accel-Buffering: no</code>）</li>
+          <li>定时 <code>npm run backup</code>，默认保留 30 份</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <table class="t">
+        <thead><tr><th>环境变量</th><th>默认</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><code>SAIG_API_KEY</code></td><td>空</td><td>模型密钥，只在服务端；留空时模型功能停用，互助单流程照常（规则兜底）</td></tr>
+          <tr><td><code>SAIG_BASE_URL</code> / <code>SAIG_MODEL</code></td><td>llm.markyin.com/v1 / qwen4-max</td><td>OpenAI 兼容接口地址与模型；换供应商改 <code>AI_PROVIDER</code></td></tr>
+          <tr><td><code>TUNTUN_DB</code></td><td><code>data/tuntun.db</code></td><td>数据库文件位置</td></tr>
+          <tr><td><code>TUNTUN_DEMO</code></td><td>1</td><td>1 演示模式；0 上线模式（全部要登录）</td></tr>
+          <tr><td><code>TUNTUN_ADMIN_PASSWORD</code></td><td>演示默认值（见 README）</td><td>管理员初始密码，只在第一次建库时写入；上线模式必须设置</td></tr>
+          <tr><td><code>TUNTUN_COOKIE_SECURE</code> / <code>TRUST_PROXY</code></td><td>0 / 0</td><td>HTTPS 部署时打开</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ 7 技术栈与测试 ============ -->
+  <section id="stack">
+    <div class="sec-h"><span class="no">07</span><h2>技术栈与测试</h2><p>每个选择都为了「评委拿到就能跑」</p></div>
+    <div class="card">
+      <table class="t">
+        <thead><tr><th>层</th><th>选型</th><th>为什么</th></tr></thead>
+        <tbody>
+          <tr><td>前端</td><td>原生 JS（IIFE / UMD）+ 手写 CSS 设计系统（来自 Figma 高保真原型）</td><td>不用构建，打开就能跑；单机模式下连服务端都不需要</td></tr>
+          <tr><td>业务核心</td><td><code>src/core/*.js</code>，浏览器与 Node 共用</td><td>页面和服务端算的是同一套规则，不会两边对不上</td></tr>
+          <tr><td>服务端</td><td>Node 22 <code>node:http</code>，运行时零依赖</td><td>没有 npm install 也能启动；依赖越少越安全</td></tr>
+          <tr><td>实时通信</td><td>SSE + POST 指令</td><td>比 WebSocket 简单，断线自动重连，过代理也稳</td></tr>
+          <tr><td>数据库</td><td>SQLite（<code>node:sqlite</code>），WAL、事务、CHECK 约束、迁移</td><td>单文件，备份就是拷贝；一台机器足够撑一个校园</td></tr>
+          <tr><td>安全</td><td>scrypt 密码哈希、HttpOnly 会话、同源校验、限流、审计</td><td>全部用 Node 自带的 <code>crypto</code> 实现</td></tr>
+          <tr><td>大模型</td><td>SAIG · qwen4-max（OpenAI 兼容，可换供应商）</td><td>只负责说人话；所有输出都校验，失败回落规则模板</td></tr>
+          <tr><td>测试</td><td><code>node --test</code> + playwright-core（用本机 Chrome）</td><td>测试也几乎不加依赖</td></tr>
+        </tbody>
+      </table>
+      <div class="tests">
+        <div class="test"><b>240</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
+        <div class="test"><b>39</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
+        <div class="test"><b>46</b><span>接模拟模型的端到端</span><small>e2e --mock-llm · 验证模型链路与标注</small></div>
+        <div class="test"><b>66</b><span>#13 担保台走查</span><small>真实点击、真实等待 15 秒时限</small></div>
+        <div class="test"><b>✓</b><span>真实 SAIG 冒烟</span><small>npm run selftest · 只回复 SAIG OK、流式、看图、结构化</small></div>
+      </div>
+    </div>
+  </section>
+
+  <footer>豚豚互助 · 虚拟积分沙盒，没有任何真实支付 · 24 位同学均为虚构身份 · 协议 tuntun-a2a/1.0</footer>
+</div>
+
+<script>
+/* 时序图：按数据生成 SVG，保证对齐 */
+(function () {
+  'use strict';
+  var NS = 'http://www.w3.org/2000/svg';
+  var svg = document.getElementById('seq');
+  var LANES = [
+    { id: 'xh', name: '小禾', sub: '主人 · 下单', c: '#2F78FA' },
+    { id: 'txh', name: '小禾的豚豚', sub: 'tt:xiaohe', c: '#2F78FA' },
+    { id: 'bus', name: '豚豚总线 · 引擎', sub: '服务端', c: '#1F9D5B' },
+    { id: 'tlin', name: '林同学的豚豚', sub: 'tt:lin', c: '#7B6FE8' },
+    { id: 'lin', name: '林同学', sub: '主人 · 接单', c: '#7B6FE8' },
+    { id: 'db', name: 'SQLite', sub: 'data/tuntun.db', c: '#C27A12' },
+    { id: 'ai', name: 'SAIG', sub: 'qwen4-max', c: '#3A3F52' }
+  ];
+  var X = {}, W = 1140, left = 76, gap = (W - left * 2) / (LANES.length - 1);
+  LANES.forEach(function (l, i) { X[l.id] = left + i * gap; });
+  var TONE = { blue: '#2F78FA', amber: '#C27A12', red: '#E04A3F', green: '#1F9D5B', violet: '#7B6FE8', gray: '#6B7183' };
+  // m: 消息  n: 注释（在某条泳道上）  s: 分段标题
+  var ROWS = [
+    ['s', '发布'],
+    ['m', 'xh', 'txh', '一句话：「帮我带份鸡腿饭，6 点半前送到东区取餐点」', 'blue'],
+    ['m', 'txh', 'ai', 'task-card：整理成任务卡（结构化输出）', 'violet', 1],
+    ['m', 'ai', 'txh', '任务卡 JSON → normalize 校验地点、金额、时限；不过就用规则解析', 'violet', 1],
+    ['m', 'txh', 'xh', 'owner.ask「现在发出去找同学可以吗？」', 'amber'],
+    ['m', 'xh', 'txh', 'owner.reply 确认发布', 'amber'],
+    ['s', '找人'],
+    ['n', 'bus', 'match.round · #15 每轮最多 3 位，附排序理由', 'green'],
+    ['m', 'bus', 'tlin', 'task.offer（同时发给 3 只豚豚）', 'blue'],
+    ['n', 'tlin', '#12 防骚扰 + 主人自己的接单规则预筛', 'violet'],
+    ['m', 'tlin', 'lin', 'owner.ask「接这单吗？」', 'amber'],
+    ['m', 'lin', 'tlin', '同意 → 生成 owner_ok', 'amber'],
+    ['m', 'tlin', 'bus', 'task.accept（带 owner_ok）；其余邀约自动 task.cancel', 'blue'],
+    ['s', '协商'],
+    ['m', 'tlin', 'txh', 'info.ask「方便说下宿舍号吗？」', 'gray'],
+    ['m', 'txh', 'tlin', 'info.reply 拒绝：隐私守卫替主人回绝，改在公共取餐点交接', 'red'],
+    ['m', 'txh', 'tlin', 'nego.propose / nego.agree（各按性格说话，tt-say 改写）', 'blue'],
+    ['s', '冻结与履约'],
+    ['m', 'txh', 'xh', 'owner.ask「花 18 积分 + 在取餐点见面，可以吗？」', 'amber'],
+    ['m', 'xh', 'txh', '同意 → order.confirm（带 owner_ok）', 'amber'],
+    ['m', 'bus', 'db', '冻结 18 积分：账本 freeze + 余额，同一事务', 'green'],
+    ['m', 'tlin', 'txh', 'order.progress 已取到 → 已送达', 'blue'],
+    ['m', 'xh', 'txh', '确认收到 → order.receive（带 owner_ok）', 'amber'],
+    ['m', 'bus', 'db', '放款给林同学：账本 release → order.close', 'green'],
+    ['s', '互评'],
+    ['m', 'txh', 'tlin', 'rating.submit × 2 → #14 信用分；#16 双方豚豚各写一篇日记', 'blue']
+  ];
+  function el(n, a, parent) {
+    var e = document.createElementNS(NS, n);
+    for (var k in a) e.setAttribute(k, a[k]);
+    (parent || svg).appendChild(e);
+    return e;
+  }
+  var defs = el('defs', {});
+  Object.keys(TONE).forEach(function (k) {
+    var m = el('marker', { id: 'ah-' + k, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '9', markerHeight: '9', orient: 'auto-start-reverse', markerUnits: 'userSpaceOnUse' }, defs);
+    el('path', { d: 'M0,0 L10,5 L0,10 z', fill: TONE[k] }, m);
+  });
+  var top = 78, y = top + 18, rowH = 34, secH = 34;
+  var marks = [];
+  ROWS.forEach(function (r) { if (r[0] === 's') { marks.push({ y: y, t: r[1] }); y += secH; } else y += rowH; });
+  var H = y + 14;
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  // 泳道头与生命线
+  LANES.forEach(function (l) {
+    var x = X[l.id];
+    el('line', { x1: x, y1: top - 6, x2: x, y2: H - 6, stroke: l.c, 'stroke-opacity': '.28', 'stroke-width': '1.5', 'stroke-dasharray': '4 5' });
+    el('rect', { x: x - 66, y: 10, width: 132, height: 52, rx: 12, fill: '#fff', stroke: l.c, 'stroke-opacity': '.45', 'stroke-width': '1.5' });
+    var t = el('text', { x: x, y: 33, 'text-anchor': 'middle', 'font-size': '14', 'font-weight': '700', fill: '#15172A' }); t.textContent = l.name;
+    var s = el('text', { x: x, y: 51, 'text-anchor': 'middle', 'font-size': '11.5', fill: '#6B7183' }); s.textContent = l.sub;
+  });
+  // 分段底色
+  marks.forEach(function (m, i) {
+    var nextY = i + 1 < marks.length ? marks[i + 1].y : H - 10;
+    el('rect', { x: 4, y: m.y - 2, width: W - 8, height: nextY - m.y - 4, rx: 10, fill: i % 2 ? 'rgba(255,255,255,0)' : 'rgba(47,120,250,.035)' });
+    var t = el('text', { x: 12, y: m.y + 18, 'font-size': '12', 'font-weight': '700', fill: '#2B5FD9' }); t.textContent = m.t;
+  });
+  y = top + 18;
+  ROWS.forEach(function (r) {
+    if (r[0] === 's') { y += secH; return; }
+    var cy = y + 22;
+    if (r[0] === 'n') {
+      var x = X[r[1]], w = Math.max(200, r[2].length * 12.6 + 24), c = TONE[r[3]];
+      el('rect', { x: x - w / 2, y: cy - 15, width: w, height: 26, rx: 8, fill: '#fff', stroke: c, 'stroke-opacity': '.55' });
+      var tn = el('text', { x: x, y: cy + 3, 'text-anchor': 'middle', 'font-size': '12.5', fill: c, 'font-weight': '600' }); tn.textContent = r[2];
+    } else {
+      var x1 = X[r[1]], x2 = X[r[2]], dir = x2 > x1 ? 1 : -1, col = TONE[r[4]];
+      el('line', { x1: x1 + dir * 4, y1: cy, x2: x2 - dir * 4, y2: cy, stroke: col, 'stroke-width': r[4] === 'amber' ? '2.2' : '1.6', 'stroke-dasharray': r[5] ? '6 4' : 'none', 'marker-end': 'url(#ah-' + r[4] + ')' });
+      el('circle', { cx: x1, cy: cy, r: 3, fill: col });
+      var lx = Math.min(x1, x2) + 10;
+      var lab = el('text', { x: lx, y: cy - 7, class: 'lab' }); lab.textContent = r[3];
+      if (r[4] === 'amber' || r[4] === 'red' || r[4] === 'green') lab.setAttribute('fill', col);
+    }
+    y += rowH;
+  });
+})();
+
+/* 目录高亮 */
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll('#toc a'));
+  var secs = links.map(function (a) { return document.querySelector(a.getAttribute('href')); });
+  function on() {
+    var y = window.scrollY + 90, cur = 0;
+    secs.forEach(function (s, i) { if (s && s.offsetTop <= y) cur = i; });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = links.length - 1;
+    links.forEach(function (a, i) { a.classList.toggle('on', i === cur); });
+  }
+  window.addEventListener('scroll', on, { passive: true });
+  on();
+})();
+</script>
+</body>
+</html>

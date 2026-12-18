@@ -113,7 +113,7 @@ const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const scan = (re, list) => list.filter((f) => re.test(read(f)));
 const checks = [];
 const check = (ok, what, detail) => { checks.push([ok, what, detail]); if (!ok) allOk = false; };
-const uiFiles = textFiles.filter((f) => /^(src\/|index\.html|demo\.html|admin\.html|guide\.html)/.test(f));
+const uiFiles = textFiles.filter((f) => /^(src\/|index\.html|demo\.html|admin\.html|guide\.html|architecture\.html)/.test(f));
 // 只识别用户输入里的 ¥ 的正则（如「¥15」→ 提示改用积分）不算展示
 const yen = uiFiles.filter((f) => read(f).split('\n').some((l) => /[¥￥]/.test(l) && !/\/\(.*[¥￥].*\)\/\.test\(/.test(l)));
 check(!yen.length, '界面与引擎不展示 ¥ 符号（识别用户输入的正则除外）', yen.join('、'));
