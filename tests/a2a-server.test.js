@@ -124,6 +124,44 @@ test('演示台监视器 /api/a2a/feed：推送在线主人相关的消息信封
   assert.deepEqual(s.srv.bus.core.state.order, []);
 });
 
+test('一条 SSE 推多位主人 + 监视器（演示台三台手机共用，避免占满浏览器 6 条连接）', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const task = P.parse(P.EXAMPLES[0], Date.now()).task;
+  await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task });
+  const { port } = new URL(s.base);
+  const got = await new Promise((resolve, reject) => {
+    const seen = { state: {}, feed: null, raw: [] };
+    const req = http.get({ host: '127.0.0.1', port, path: '/api/a2a/stream?owners=xiaohe,lin,xiaohe&feed=1' }, (res) => {
+      let buf = '';
+      const timer = setTimeout(() => { req.destroy(); reject(new Error('SSE 超时')); }, 4000);
+      res.on('data', (c) => {
+        buf += c;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          const ev = /^event: (.+)$/m.exec(chunk), data = /^data: (.+)$/m.exec(chunk);
+          if (!ev || !data) continue;
+          if (ev[1] === 'state') { seen.raw.push(data[1]); const d = JSON.parse(data[1]); seen.state[d.owner] = d; }
+          if (ev[1] === 'feed') seen.feed = JSON.parse(data[1]);
+          if (seen.state.xiaohe && seen.state.lin && seen.feed) { clearTimeout(timer); req.destroy(); resolve(seen); return; }
+        }
+      });
+    });
+    req.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+  });
+  assert.ok(got.raw.every((x) => /^\{"owner":"[a-z0-9_]+"/.test(x)), 'owner 必须是第一个字段（演示台父页面靠它分发）');
+  assert.deepEqual(got.state.xiaohe.online.slice().sort(), ['lin', 'xiaohe'], '去重后两位主人都在线');
+  assert.equal(got.state.xiaohe.state.order.length, 1, '发单人看得到自己的单');
+  assert.ok(got.feed.msgs.length > 0, '同一条连接里也带监视器');
+  for (const q of ['owners=xiaohe,nobody', 'owners=', 'owner=']) {
+    const r = await fetch(s.base + '/api/a2a/stream?' + q);
+    assert.equal(r.status, 400, q);
+    await r.body.cancel();
+  }
+});
+
 test('有 SSE 连接的主人是真人：豚豚等 TA 决定，不会替 TA 自动回答', async (t) => {
   const FAST = { offerGap: 5, offerDelay: 10, npcThink: [10, 20], npcYield: 0, nego: 10, nextRound: 10 };
   const s = await start({ timing: FAST });

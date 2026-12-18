@@ -177,6 +177,35 @@ try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '示例会话.json'), JSON.stringify({ note: '由 scripts/e2e.mjs 真实跑出的一单（服务模式、虚构数据、虚拟积分）。时间戳为运行时刻。', thread: { id: th.id, task: th.task, terms: th.terms, rounds: th.rounds, status: th.status, result: th.result }, messages: th.log, ledger: core.state.ledger.filter((e) => e.tid === th.id), reconcile: rec }, null, 2));
   }
+
+  // 6) 演示台三台手机 + 监视器共用一条 SSE（浏览器同一主机最多 6 条连接，各开一条会把图片请求卡住）
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 960 } });
+    await ctx.addInitScript(() => {
+      const E = window.EventSource;
+      window.__es = [];
+      window.EventSource = function (u, o) { window.__es.push(String(u)); return new E(u, o); };
+      window.EventSource.prototype = E.prototype;
+    });
+    const d = await ctx.newPage();
+    d.on('pageerror', (e) => errors.push('demo: ' + e));
+    await d.goto(`${base}/demo.html`, { waitUntil: 'load' });
+    await d.waitForFunction(() => window.TTShared && TTShared.info().open && TTShared.info().subscribers === 3 && [...document.querySelectorAll('iframe')].every((f) => f.contentWindow.TT && f.contentWindow.TT.hub.ready), null, { timeout: 10000 });
+    const es = await d.evaluate(() => [window.__es].concat([...document.querySelectorAll('iframe')].map((f) => f.contentWindow.__es || [])).flat());
+    ok(es.length === 1 && /owners=chen%2Clin%2Cxiaohe&feed=1/.test(es[0]), `演示台整页只开 1 条 SSE（三位主人 + 监视器）：${es.join(' ')}`);
+    const before = await d.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => f.contentWindow.TT.hub.state.order.length));
+    await d.evaluate(() => fetch('/api/a2a/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'publish', owner: 'xiaohe', task: ((P) => P.parse(P.EXAMPLES[1], Date.now()).task)(document.querySelector('iframe').contentWindow.TTParse) }) }).catch(() => null));
+    const live = await d.waitForFunction((n) => {
+      const h = document.querySelector('iframe').contentWindow.TT.hub;
+      return h.state.order.length > n && h.online.includes('xiaohe');
+    }, before[0], { timeout: 8000 }).then(() => true, () => false);
+    ok(live, `共用连接按主人分发：小禾的手机实时收到新单（${before[0]} → ${before[0] + 1}）`);
+    await d.evaluate(() => { const fr = document.querySelectorAll('iframe'); ['#/discover', '#/me', '#/campus'].forEach((h, i) => { fr[i].contentWindow.location.hash = h; }); });
+    await sleep(1500);
+    const broken = await d.evaluate(() => [...document.querySelectorAll('iframe')].flatMap((f) => [...f.contentDocument.images].filter((i) => !i.complete || !i.naturalWidth).map((i) => f.contentWindow.location.hash + ' ' + i.getAttribute('src'))));
+    ok(!broken.length, `演示台三台手机切到 发现 / 我的 / 校园，图片全部加载完成${broken.length ? '：缺 ' + broken.join('、') : ''}`);
+    await ctx.close();
+  }
 } catch (e) {
   errors.push('脚本异常：' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
 } finally {

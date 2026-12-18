@@ -88,6 +88,58 @@
       { id: 'lin', name: '林同学', role: '可接单', color: '#F08A5D', path: '#/work' },
       { id: 'chen', name: '陈同学', role: '可接单', color: '#3FB68B', path: '#/work' }
     ];
+
+    /* 三台手机 + 协议监视器共用一条 SSE：/api/a2a/stream?owners=xiaohe,lin,chen&feed=1。
+       浏览器对同一主机最多 6 条 HTTP/1.1 连接：以前每台手机一条、监视器一条，再开导航页或别的标签页就占满了，
+       之后的图片和接口请求会一直排队（头像、插图显示不出来）。手机页（src/ui/client.js）发现父页面有 TTShared 就走这里。
+       转发的是原始 JSON 字符串，由各手机在自己的页面里解析。 */
+    window.TTShared = (function () {
+      var want = {}, subs = {}, last = {}, feeds = [], lastFeed = null, es = null, key = '', timer = 0;
+      PHONES.forEach(function (p) { want[p.id] = 1; }); // 先记下三台手机的主人，第一次连接就一起带上
+      function call(fn, arg) { try { if (fn) fn(arg); } catch (err) { /* 手机页正在刷新 */ } }
+      function each(fn) { Object.keys(subs).forEach(function (o) { subs[o].slice().forEach(fn); }); feeds.slice().forEach(fn); }
+      function connect() {
+        timer = 0;
+        var k = Object.keys(want).sort().join(',');
+        if (es && k === key) return;
+        if (es) es.close();
+        key = k;
+        es = new EventSource('/api/a2a/stream?owners=' + encodeURIComponent(k) + '&feed=1');
+        es.addEventListener('state', function (e) {
+          var m = /^\{"owner":"([^"]+)"/.exec(e.data);
+          if (!m) return;
+          last[m[1]] = e.data;
+          (subs[m[1]] || []).slice().forEach(function (s) { call(s.onState, e.data); });
+        });
+        es.addEventListener('feed', function (e) { lastFeed = e.data; feeds.slice().forEach(function (s) { call(s.onFeed, e.data); }); });
+        es.onerror = function () { each(function (s) { call(s.onStatus, true); }); };
+        es.onopen = function () { each(function (s) { call(s.onStatus, false); }); };
+      }
+      function need(owner) {
+        var fresh = owner && !want[owner];
+        if (owner) want[owner] = 1;
+        if ((fresh || !es) && !timer) timer = setTimeout(connect, 30);
+      }
+      function drop(list, s) { var i = list ? list.indexOf(s) : -1; if (i >= 0) list.splice(i, 1); }
+      return {
+        // 手机页订阅自己主人的状态；返回取消订阅（手机页刷新时调用，连接保持不断，主人不会掉线）
+        subscribe: function (owner, onState, onStatus) {
+          var s = { onState: onState, onStatus: onStatus };
+          (subs[owner] = subs[owner] || []).push(s);
+          if (last[owner]) call(onState, last[owner]);
+          need(owner);
+          return function () { drop(subs[owner], s); };
+        },
+        feed: function (onFeed, onStatus) {
+          var s = { onFeed: onFeed, onStatus: onStatus };
+          feeds.push(s);
+          if (lastFeed) call(onFeed, lastFeed);
+          need(null);
+          return function () { drop(feeds, s); };
+        },
+        info: function () { return { owners: key ? key.split(',') : [], open: !!es && es.readyState === 1, subscribers: Object.keys(subs).reduce(function (n, o) { return n + subs[o].length; }, 0), feeds: feeds.length }; }
+      };
+    })();
     var NAMES = {};
     (window.TTWorld ? TTWorld.CLASSMATES : []).forEach(function (c) { NAMES[c.id] = c.name; });
     NAMES.xiaohe = '小禾';
@@ -152,10 +204,10 @@
       if (!j || !j.ok) throw new Error('no server');
       $('mode').className = 'chip ok';
       $('mode').innerHTML = '<i></i>服务模式 · ' + (j.ai && j.ai.configured ? 'SAIG ' + esc(j.ai.model) : '规则解析（未配置模型密钥）');
-      var es = new EventSource('/api/a2a/feed');
-      es.addEventListener('feed', function (e) { try { render(JSON.parse(e.data)); } catch (err) { console.error(err); } });
-      es.onerror = function () { $('mode').className = 'chip warn'; $('mode').innerHTML = '<i></i>重连中…'; };
-      es.onopen = function () { $('mode').className = 'chip ok'; $('mode').innerHTML = '<i></i>服务模式 · ' + (j.ai && j.ai.configured ? 'SAIG ' + esc(j.ai.model) : '规则解析（未配置模型密钥）'); };
+      TTShared.feed(function (data) { try { render(JSON.parse(data)); } catch (err) { console.error(err); } }, function (off) {
+        $('mode').className = 'chip ' + (off ? 'warn' : 'ok');
+        $('mode').innerHTML = off ? '<i></i>重连中…' : '<i></i>服务模式 · ' + (j.ai && j.ai.configured ? 'SAIG ' + esc(j.ai.model) : '规则解析（未配置模型密钥）');
+      });
     }).catch(function () {
       $('mode').className = 'chip warn'; $('mode').innerHTML = '<i></i>单机模式';
       $('banner').style.display = 'block';

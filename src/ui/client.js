@@ -106,12 +106,24 @@
 
   function startServer() {
     hub.mode = 'server';
-    es = new EventSource('/api/a2a/stream?owner=' + encodeURIComponent(TT.me()));
-    es.addEventListener('state', function (e) {
-      try { var d = JSON.parse(e.data); hub.state = d.state; hub.online = d.online || []; hub.ready = true; changed(); } catch (err) {}
-    });
-    es.onerror = function () { hub.offline = true; if (TT.refresh) TT.refresh(); };
-    es.onopen = function () { hub.offline = false; };
+    var me = TT.me();
+    // 收到的是原始 JSON 字符串，在本页解析（演示台里由父页面转发，避免跨页面对象）
+    function onState(data) {
+      try { var d = JSON.parse(data); if (d.owner && d.owner !== me) return; hub.state = d.state; hub.online = d.online || []; hub.ready = true; changed(); } catch (err) {}
+    }
+    function onStatus(off) { hub.offline = off; if (off && TT.refresh) TT.refresh(); }
+    // 嵌在演示台里：共用父页面的一条 SSE（浏览器对同一主机只给 6 条连接，三台手机各开一条会把图片请求卡住）
+    var shared = null;
+    try { if (window.parent !== window && window.parent.location.origin === location.origin && window.parent.TTShared) shared = window.parent.TTShared; } catch (err) { shared = null; }
+    if (shared) {
+      var unsub = shared.subscribe(me, onState, onStatus);
+      window.addEventListener('pagehide', function () { unsub(); });
+    } else {
+      es = new EventSource('/api/a2a/stream?owner=' + encodeURIComponent(me));
+      es.addEventListener('state', function (e) { onState(e.data); });
+      es.onerror = function () { onStatus(true); };
+      es.onopen = function () { onStatus(false); };
+    }
     syncPrefs();
   }
 

@@ -3,6 +3,10 @@
  * 豚豚 A2A 总线（服务模式）：全校 24 只豚豚跑在同一个引擎里（src/core/a2a.js，与浏览器单机模式同一份代码）。
  *   GET  /api/a2a/health              服务模式探测 + 模型配置（不含密钥）
  *   GET  /api/a2a/stream?owner=<id>   SSE：推送该主人视角的状态（只含与 TA 有关的互助单/待决定事项）
+ *   GET  /api/a2a/stream?owners=a,b,c&feed=1
+ *                                     同一条 SSE 推多位主人（每位一条 event: state，带 owner 字段）+ 可选监视器 event: feed。
+ *                                     演示台三台手机共用这一条：浏览器对同一主机最多 6 条 HTTP/1.1 连接，
+ *                                     每台手机各开一条时再多开两个页面，图片和接口请求就会排队卡住。
  *   POST /api/a2a/cmd                 主人指令 {op: publish|answer|act|rules|prefs|simulate, owner, ...}
  *   GET  /api/a2a/feed                SSE：演示台协议监视器（在线主人相关互助单的消息信封，不计为真人）
  *   POST /api/a2a/reset               重置演示数据
@@ -91,11 +95,11 @@ function viewFor(core, owner) {
 function createBus(opts = {}) {
   const log = opts.log || (() => {});
   const now = opts.now || (() => Date.now());
-  const clients = new Set(); // {owner, res}
+  const clients = new Set(); // {owners: [id...], feed: bool, res}
   const feeds = new Set(); // 演示台监视器
   const lastSeen = {}; // owner -> ts（断线宽限）
   const isHuman = (id) => {
-    for (const c of clients) if (c.owner === id) return true;
+    for (const c of clients) if (c.owners.includes(id)) return true;
     return lastSeen[id] && now() - lastSeen[id] < HUMAN_GRACE_MS;
   };
   let core = A.createHub({ seed: 'tuntun-demo', isHuman, timing: opts.timing });
@@ -103,12 +107,15 @@ function createBus(opts = {}) {
 
   function online() {
     const seen = new Set();
-    for (const c of clients) seen.add(c.owner);
+    for (const c of clients) c.owners.forEach((o) => seen.add(o));
     return Array.from(seen);
   }
   function push(c) {
     if (c.res.writableEnded || c.res.destroyed) return;
-    c.res.write(`event: state\ndata: ${JSON.stringify({ state: viewFor(core, c.owner), online: online() })}\n\n`);
+    const on = online();
+    // owner 放在第一个字段：演示台父页面只用正则取出 owner 分发，原始字符串交给各手机自己解析
+    c.owners.forEach((o) => c.res.write(`event: state\ndata: ${JSON.stringify({ owner: o, state: viewFor(core, o), online: on })}\n\n`));
+    if (c.feed) pushFeed(c.res);
   }
   function feedData() {
     const s = core.state;
@@ -294,18 +301,21 @@ function createBus(opts = {}) {
       return send(res, 200, { ok: true, mode: 'server', protocol: A.V, online: online(), ai: extra.ai || { configured: false }, ttSay: sayStats() });
     }
     if (pathname === '/api/a2a/stream' && req.method === 'GET') {
-      const owner = url.searchParams.get('owner') || '';
-      if (!W.get(owner)) return send(res, 400, { ok: false, error: '未知主人' });
+      const raw = (url.searchParams.get('owners') || url.searchParams.get('owner') || '').split(',').map((x) => x.trim()).filter(Boolean);
+      const owners = Array.from(new Set(raw));
+      const feed = url.searchParams.get('feed') === '1';
+      if (owners.length > 8) return send(res, 400, { ok: false, error: '一条连接最多 8 位主人' });
+      if ((!owners.length && !feed) || owners.some((o) => !W.get(o))) return send(res, 400, { ok: false, error: '未知主人' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
       res.write('retry: 1500\n\n');
-      const c = { owner, res };
+      const c = { owners, feed, res };
       clients.add(c);
-      lastSeen[owner] = now();
+      owners.forEach((o) => { lastSeen[o] = now(); });
       push(c);
       broadcast(); // 在线名单变了
       req.on('close', () => {
         clients.delete(c);
-        lastSeen[owner] = now();
+        owners.forEach((o) => { lastSeen[o] = now(); });
         broadcast();
       });
       return;

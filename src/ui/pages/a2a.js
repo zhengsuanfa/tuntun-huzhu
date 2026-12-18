@@ -736,8 +736,10 @@
       var cats = { '服务': ['canteen1', 'canteen2', 'print_shop', 'library'], '取餐点': ['east_pickup', 'west_pickup'], '驿站': ['north_gate', 'south_gate'] };
       var html = '<div class="seg aa-dcats">' + Object.keys(cats).map(function (k) { return '<button class="' + (st.cat === k ? 'on' : '') + '" data-act="a2a:cat" data-cat="' + k + '">' + (k === '服务' ? ctx.icon('compass', 'mini') : '') + k + '</button>'; }).join('') + '</div>';
       if (st.view === 'map') {
-        html += '<div class="aa-map"><div class="seg seg--pill aa-maptog"><button class="on">' + ctx.icon('pinFill', 'mini') + '地图</button><button data-act="a2a:view" data-v="list">' + ctx.icon('list', 'mini') + '列表</button></div>' + ctx.img('il-map', 1, 'position:absolute;left:0;top:38px') +
-          '<div class="aa-mapbtns">' + ['plus', 'minus', 'compass'].map(function (i) { return '<button class="mic" data-act="a2a:mapbtn" aria-label="' + ({ plus: '放大', minus: '缩小', compass: '回到我的楼栋' })[i] + '">' + ctx.icon(i) + '</button>'; }).join('') + '</div></div>';
+        html += '<div class="aa-map"><div class="seg seg--pill aa-maptog"><button class="on">' + ctx.icon('pinFill', 'mini') + '地图</button><button data-act="a2a:view" data-v="list">' + ctx.icon('list', 'mini') + '列表</button></div>' +
+          // 完整宽度的示意地图（Figma 原稿裁出，353×366），按屏宽等比铺满；三个按钮按百分比定位，正好盖住图里画死的按钮
+          '<div class="aa-mapimg"><img src="assets/img/il-map-full.png" width="353" height="366" alt="校园示意地图：北门驿站、公共取餐点">' +
+          '<div class="aa-mapbtns">' + ['plus', 'minus', 'compass'].map(function (i) { return '<button class="mic" data-act="a2a:mapbtn" aria-label="' + ({ plus: '放大', minus: '缩小', compass: '回到我的楼栋' })[i] + '">' + ctx.icon(i) + '</button>'; }).join('') + '</div></div></div>';
       } else {
         html += '<div class="seg seg--pill aa-maptog aa-maptog--list"><button data-act="a2a:view" data-v="map">' + ctx.icon('pinFill', 'mini') + '地图</button><button class="on">' + ctx.icon('list', 'mini') + '列表</button></div>' +
           '<div class="card aa-plist">' + cats[st.cat].map(function (id) { var p = W.PLACES[id], d = W.dist(W.get(me()).loc, p); return '<div class="list__item">' + ctx.icon('pin') + '<span>' + p.name + '<small class="muted"> · ' + p.kind + '</small></span><span class="val">离' + ctx.esc(W.get(me()).building) + ' ' + d + ' 米</span></div>'; }).join('') + '</div>';

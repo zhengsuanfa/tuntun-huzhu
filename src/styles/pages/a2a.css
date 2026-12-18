@@ -225,12 +225,19 @@
 /* 地图（屏 11） */
 .aa-dcats { grid-auto-columns: auto; justify-content: start; gap: 10px; }
 .aa-dcats button { padding: 0 16px; display: flex; align-items: center; gap: 5px; }
-.aa-map { position: relative; margin: 10px -9px 0 -11px; height: 407px; overflow: hidden; }
+.aa-map { position: relative; margin: 10px -9px 0 -11px; padding-top: 38px; overflow: hidden; }
+/* 地图按容器宽度等比铺满（手机框 390 与全屏 360–480 都不留白、不裁切） */
+.aa-mapimg { position: relative; width: 100%; aspect-ratio: 353 / 366; }
+.aa-mapimg > img { display: block; width: 100%; height: 100%; }
 .aa-maptog { position: absolute; right: 12px; top: 4px; width: 150px; z-index: 1; }
 .aa-maptog button { height: 30px; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .aa-maptog--list { position: static; margin: 10px 0 0 auto; }
-.aa-mapbtns { position: absolute; right: 10px; top: 262px; display: grid; gap: 8px; }
-.aa-mapbtns .mic { width: 34px; height: 34px; }
+/* 按钮圆心与图里画死的按钮重合：x 324.5/353，y 256、296、338 / 366；直径略大于原图的 37px 以完全盖住 */
+.aa-mapbtns { position: absolute; inset: 0; pointer-events: none; }
+.aa-mapbtns .mic { position: absolute; left: 91.93%; width: 11.6%; height: auto; aspect-ratio: 1; transform: translate(-50%, -50%); pointer-events: auto; background: #fff; }
+.aa-mapbtns .mic:nth-child(1) { top: 69.95%; }
+.aa-mapbtns .mic:nth-child(2) { top: 80.87%; }
+.aa-mapbtns .mic:nth-child(3) { top: 92.35%; }
 .aa-plist { margin-top: 10px; padding: 4px 14px; }
 .aa-plist small { font-size: 12.5px; }
 .aa-dcard { margin-top: -6px; padding: 12px; position: relative; }
