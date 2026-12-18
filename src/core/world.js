@@ -92,6 +92,38 @@
 
   var BY_ID = {};
   CLASSMATES.forEach(function (c) { BY_ID[c.id] = c; });
+  // 24 位虚构种子同学（历史订单、压测等确定性数据只用这批人，注册新同学不会改变它们）
+  var SEED = CLASSMATES.slice();
+
+  /* 注册的新同学（服务端从数据库加载 / 浏览器从服务端目录同步）：只有公开资料，不收集手机号、宿舍号、课表等隐私。
+     随时有空（free 覆盖全天），要不要接单由主人在工作台里开关。 */
+  var ID_RE = /^[a-z][a-z0-9_]{2,19}$/;
+  var PALETTE = ['#5E8FF2', '#4CB9A0', '#F2A65A', '#B08AF0', '#E879A6', '#59C08A', '#F07C6B', '#64B5F6'];
+  function addPerson(p) {
+    p = p || {};
+    if (!ID_RE.test(String(p.id || ''))) return null;
+    if (BY_ID[p.id]) return BY_ID[p.id];
+    var building = BUILDINGS[p.building] ? p.building : '东区 3 栋', b = BUILDINGS[building];
+    var name = String(p.name || p.id).slice(0, 12);
+    var kinds = Array.isArray(p.kinds) && p.kinds.length ? p.kinds.slice(0, 4) : ['带饭', '快递', '代取'];
+    var minFee = Number(p.minFee) > 0 ? Number(p.minFee) : 2, maxDist = Number(p.maxDist) > 0 ? Number(p.maxDist) : 1000;
+    var h = 0; for (var i = 0; i < p.id.length; i++) h = (h * 31 + p.id.charCodeAt(i)) >>> 0;
+    var c = {
+      id: p.id, name: name, initial: name.charAt(0), color: p.color || PALETTE[h % PALETTE.length], avatar: null,
+      major: String(p.major || '同学').slice(0, 16), building: building, loc: { x: b.x, y: b.y },
+      private: { phone: '', dorm: '', schedule: [], wechat: '', realtime: '' },
+      trait: String(p.trait || '新加入的同学').slice(0, 30), persona: ['gentle', 'lively', 'calm'].indexOf(p.persona) >= 0 ? p.persona : 'gentle',
+      free: [[0, 1e9]], kinds: kinds, minFee: minFee, maxDist: maxDist, willingness: 0.8,
+      rules: { minFee: minFee, maxDist: maxDist, kinds: kinds, quiet: ['23:00', '07:30'], askOwner: { spend: true, meet: true, location: true } },
+      registered: true
+    };
+    CLASSMATES.push(c); BY_ID[c.id] = c;
+    return c;
+  }
+  // 对外公开的资料（服务端下发给其他同学的浏览器用；不含任何隐私字段）
+  function publicProfile(c) {
+    return c ? { id: c.id, name: c.name, initial: c.initial, color: c.color, major: c.major, building: c.building, trait: c.trait, persona: c.persona, kinds: c.kinds, minFee: c.minFee, maxDist: c.maxDist } : null;
+  }
 
   function dist(a, b) {
     var dx = a.x - b.x, dy = a.y - b.y;
@@ -107,8 +139,10 @@
   var ONLINE = ['xiaohe', 'lin', 'chen'];
 
   return {
-    PLACES: PLACES, BUILDINGS: BUILDINGS, CLASSMATES: CLASSMATES, BY_ID: BY_ID, ONLINE: ONLINE,
+    PLACES: PLACES, BUILDINGS: BUILDINGS, CLASSMATES: CLASSMATES, BY_ID: BY_ID, ONLINE: ONLINE, SEED: SEED, ID_RE: ID_RE,
     get: function (id) { return BY_ID[id] || null; },
+    isSeed: function (id) { return SEED.some(function (c) { return c.id === id; }); },
+    addPerson: addPerson, publicProfile: publicProfile,
     dist: dist, placeByName: placeByName,
     DISCLAIMER: '所有同学、楼栋、号码、课表均为虚构示例数据，不对应任何真实学生'
   };

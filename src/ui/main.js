@@ -25,7 +25,8 @@
         '<div class="card" style="padding:2px 12px"><div class="list">' + rows.map(function (r) {
           return '<button class="list__item" data-ret="' + r[2] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + ctx.icon('chevRight', 'chev') + '</span></button>';
         }).join('') + '</div></div>' +
-        '<div class="card" style="padding:2px 12px;margin-top:10px"><div class="list"><button class="list__item" data-ret="reset" style="color:var(--red)">' + ctx.icon('refund') + '<span>重置演示数据</span><span class="val">' + ctx.icon('chevRight', 'chev') + '</span></button></div></div>' +
+        (TT.account && TT.account.server && TT.account.demo === false ? '' : // 上线模式：数据在服务端，只有管理员能在后台重置
+          '<div class="card" style="padding:2px 12px;margin-top:10px"><div class="list"><button class="list__item" data-ret="reset" style="color:var(--red)">' + ctx.icon('refund') + '<span>重置演示数据</span><span class="val">' + ctx.icon('chevRight', 'chev') + '</span></button></div></div>') +
         '<div class="foot-note">仅供演示 · 所有身份均为虚构</div>'
     }).then(function (v) {
       if (!v) return;

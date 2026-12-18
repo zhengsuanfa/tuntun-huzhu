@@ -107,9 +107,16 @@
   function startServer() {
     hub.mode = 'server';
     var me = TT.me();
+    if (window.Store && window.Store.useServer) window.Store.useServer(); // #13 担保台改由服务端数据库记账
+    var escrowV = null;
     // 收到的是原始 JSON 字符串，在本页解析（演示台里由父页面转发，避免跨页面对象）
     function onState(data) {
-      try { var d = JSON.parse(data); if (d.owner && d.owner !== me) return; hub.state = d.state; hub.online = d.online || []; hub.ready = true; changed(); } catch (err) {}
+      try {
+        var d = JSON.parse(data); if (d.owner && d.owner !== me) return;
+        if (d.people) d.people.forEach(function (p) { window.TTWorld.addPerson(p); }); // 新注册同学的公开资料
+        if (d.escrowV && d.escrowV !== escrowV) { if (escrowV !== null && window.Store && window.Store.refresh) window.Store.refresh(); escrowV = d.escrowV; }
+        hub.state = d.state; hub.online = d.online || []; hub.ready = true; changed();
+      } catch (err) {}
     }
     function onStatus(off) { hub.offline = off; if (off && TT.refresh) TT.refresh(); }
     // 嵌在演示台里：共用父页面的一条 SSE（浏览器对同一主机只给 6 条连接，三台手机各开一条会把图片请求卡住）
@@ -150,6 +157,29 @@
     if (why === 'timeout' || why === 'offline') revive();
   }
 
+  /* ---------- 账号（服务模式）----------
+   * TT.account = { ready, demo, user, profile, needLogin }
+   *   登录的是同学（演示同学或注册同学）→ 本页的主人就是这个账号；
+   *   演示模式未登录 → 沿用「切换演示主人」/ ?as= 的虚构身份；上线模式未登录 → 只能看登录页 */
+  var account = TT.account = { ready: false, demo: true, user: null, profile: null, needLogin: false, server: false };
+  function loadAccount() {
+    return fetch('/api/auth/me', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+      account.ready = true; account.server = true;
+      if (!j || !j.ok) return;
+      account.demo = j.demo !== false;
+      account.user = j.user;
+      account.profile = j.profile;
+      if (j.profile) window.TTWorld.addPerson(j.profile);
+      var asFixed = document.documentElement.getAttribute('data-as');
+      var student = j.user && j.user.role === 'student' && window.TTWorld.get(j.user.id);
+      if (student && !(account.demo && asFixed)) { var id = j.user.id; TT.me = function () { return id; }; }
+      account.needLogin = !account.demo && !student;
+    });
+  }
+  TT.signOut = function () {
+    return fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', credentials: 'same-origin' }).catch(function () {}).then(function () { location.hash = account.demo ? '/me' : '/login'; location.reload(); });
+  };
+
   TT.initHub = function () {
     // file:// 或纯静态服务器 → 单机模式；本项目服务端 → 服务模式
     if (location.protocol === 'file:') return goLocal('file');
@@ -158,7 +188,14 @@
     var timer = setTimeout(function () { if (!done) { done = true; goLocal('timeout'); } }, HEALTH_WAIT_MS);
     health().then(function (j) {
       if (done) return; done = true; clearTimeout(timer);
-      if (j && j.ok) { hub.ai = j.ai || { configured: false }; startServer(); } else goLocal('static');
+      if (!(j && j.ok)) return goLocal('static');
+      hub.ai = j.ai || { configured: false };
+      account.demo = j.demo !== false;
+      loadAccount().then(function () {
+        if (account.needLogin) { hub.mode = 'server'; hub.ready = true; if (TT.render) TT.render(); return; } // 上线模式未登录：不连状态流，只显示登录页
+        startServer();
+        if (TT.render) TT.render();
+      });
     }).catch(function () { if (!done) { done = true; clearTimeout(timer); goLocal('offline'); } });
   };
   // 模型为什么没用上（界面在「规则模板」旁边说明原因）

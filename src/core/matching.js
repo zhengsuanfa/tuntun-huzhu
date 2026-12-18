@@ -383,7 +383,7 @@
     var out = [];
     for (var i = 0; i < n; i++) {
       var kind = pickW(rnd, KIND_MIX), sp = KIND_SPEC[kind];
-      var req = pick(rnd, W.CLASSMATES);
+      var req = pick(rnd, W.SEED || W.CLASSMATES);
       var pickup = pick(rnd, sp.pickups);
       var dropoff;
       if (kind === '辅导') dropoff = pickup;           // 辅导在约定地点见面

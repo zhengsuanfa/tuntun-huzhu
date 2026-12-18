@@ -444,7 +444,9 @@
     var bar = '';
     if (th.status === 'disputed') {
       html += '<div class="note note--amber">' + ctx.icon('alert') + '已转人工复核（' + ctx.esc(th.dispute.reason) + '），复核前积分继续冻结</div>';
-      bar = '<div class="btn-row"><button class="btn btn--outline btn--lg" data-act="a2a:resolve" data-tid="' + th.id + '" data-r="refund">复核：退回</button><button class="btn btn--primary btn--lg" data-act="a2a:resolve" data-tid="' + th.id + '" data-r="release">复核：放款</button></div>';
+      // 上线模式：复核由平台管理员在管理后台处理，小程序里不放复核按钮
+      if (TT.account && TT.account.server && TT.account.demo === false) html += '<div class="note">' + ctx.icon('info') + '平台管理员会在管理后台处理，结果会以豚豚消息通知你们双方</div>';
+      else bar = '<div class="btn-row"><button class="btn btn--outline btn--lg" data-act="a2a:resolve" data-tid="' + th.id + '" data-r="refund">复核：退回</button><button class="btn btn--primary btn--lg" data-act="a2a:resolve" data-tid="' + th.id + '" data-r="release">复核：放款</button></div>';
     } else if (isReq) bar = '<button class="btn btn--primary btn--block btn--lg" data-act="a2a:receive" data-tid="' + th.id + '">' + (th.status === 'delivered' ? '我已收到' : '提前确认收到') + '</button><button class="btn btn--outline btn--block btn--lg" data-act="a2a:dispute" data-tid="' + th.id + '">反馈问题</button>';
     else bar = '<div class="btn-row"><button class="btn btn--outline btn--lg" data-act="a2a:progress" data-tid="' + th.id + '" data-stage="picked_up"' + (th.stage ? ' disabled' : '') + '>已取到</button><button class="btn btn--primary btn--lg" data-act="a2a:progress" data-tid="' + th.id + '" data-stage="delivered"' + (th.status === 'delivered' ? ' disabled' : '') + '>已送达</button></div>';
     return { html: html, bar: bar };
@@ -623,21 +625,37 @@
   });
 
   /* ========== 页面：我的 ========== */
+  function acctLine() {
+    var a = TT.account, u = a && a.user;
+    if (u && u.role === 'student' && u.id === me()) return (u.kind === 'registered' ? '注册同学' : '虚构演示同学') + ' · 账号 ' + u.id;
+    return a && a.server ? '演示身份 · 未登录 · 虚构示例' : '学生身份 · 虚构示例';
+  }
+  function acctRows() {
+    var a = TT.account;
+    if (!a || !a.server) return [];
+    if (a.user && a.user.role === 'student') return [['user', '账号与安全', '/account', a.user.id]];
+    return [['user', '登录 / 注册', '/login', a.demo !== false ? '演示中' : '']];
+  }
+  function canSwitch() {
+    var a = TT.account;
+    if (!a || !a.server) return true;
+    return a.demo !== false && !(a.user && a.user.kind === 'registered');
+  }
   TT.page({
     id: 'me', match: /^\/me$/, live: true,
     render: function (ctx) {
       var mine = me(), c = W.get(mine), cr = myCredit(), ths = hub().threads();
       var cnt = function (f) { return ths.filter(f).length; };
       var pol = ctx.load('privacy/' + mine, null);
-      var html = '<div class="card aa-profile"><div class="row" style="grid-template-columns:84px 1fr auto"><span class="ava aa-profile__ava">' + ctx.img('tt-avatar', 1, 'margin-top:-4px') + '</span><div><b>' + ctx.esc(c.name.replace(/同学$/, '')) + '同学</b><div class="muted aa-small">学生身份 · 虚构示例</div></div>' + ctx.icon('chevRight', 'chev') + '</div>' +
+      var html = '<div class="card aa-profile"><div class="row" style="grid-template-columns:84px 1fr auto"><span class="ava aa-profile__ava">' + ctx.img('tt-avatar', 1, 'margin-top:-4px') + '</span><div><b>' + ctx.esc(c.name.replace(/同学$/, '')) + '同学</b><div class="muted aa-small">' + ctx.esc(acctLine()) + '</div></div>' + ctx.icon('chevRight', 'chev') + '</div>' +
         '<button class="aa-score" data-act="go" data-to="/credit">信用分 ' + Math.round(cr.score) + ' · ' + ctx.esc(cr.level || '') + '</button><div class="bar aa-scorebar"><i style="width:' + Math.max(4, Math.min(100, cr.score)) + '%"></i></div><div class="aa-profile__art">' + ctx.img('tt-starhug') + '</div></div>' +
         '<div class="card aa-orders"><h3 class="sec-title">' + ctx.icon('doc') + '我的订单<small>' + ths.length + ' 单</small></h3><div class="grid4">' +
         [['clipboard', '找人中', cnt(function (t) { return t.status === 'matching' || t.status === 'negotiating' || t.status === 'confirming'; }), 'open'], ['truck', '进行中', cnt(function (t) { return t.status === 'active' || t.status === 'delivered'; }), 'active'], ['star', '待评价', cnt(function (t) { return t.status === 'closed' && t.result === 'released' && !t.ratings[mine]; }), 'rate'], ['refund', '退款/争议', cnt(function (t) { return t.result === 'refunded' || t.status === 'disputed'; }), 'refund']]
           .map(function (x) { return '<button class="inset aa-otile" data-act="go" data-to="/orders/' + x[3] + '">' + (x[2] ? '<em>' + x[2] + '</em>' : '') + '<span>' + ctx.icon(x[0]) + '</span>' + x[1] + '</button>'; }).join('') + '</div></div>' +
         '<div class="card aa-listcard"><div class="list">' + [['shield', '授权与隐私', pol ? '已自定义 · 3 项先问我' : '3 项需先问我', '/privacy'], ['smile', '豚豚性格', personaName(), '/persona'], ['book', '豚豚日记', (ctx.load('diary/' + mine, []).length || 0) + 3 + ' 篇', '/diary'], ['award', '信用分与规则', '公开', '/credit'], ['ledger', '虚拟积分账本', fx(hub().balance()), '/wallet']]
           .map(function (r) { return '<button class="list__item" data-act="go" data-to="' + r[3] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + ctx.esc(r[2]) + ctx.icon('chevRight', 'chev') + '</span></button>'; }).join('') + '</div></div>' +
-        '<div class="card aa-listcard"><div class="list">' + [['briefcase', '接单工作台', '/work'], ['compass', '需求匹配实验室', '/matchlab'], ['wallet', '担保结算台（#13 验收）', '/escrow'], ['code', 'A2A 消息协议', '/protocol'], ['users', '切换演示主人', 'switch'], ['help', '帮助与红线说明', '/help']]
-          .map(function (r) { return '<button class="list__item" data-act="' + (r[2] === 'switch' ? 'a2a:switch' : 'go') + '" data-to="' + r[2] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + (r[2] === 'switch' ? ctx.esc(c.name) : '') + ctx.icon('chevRight', 'chev') + '</span></button>'; }).join('') + '</div></div>' +
+        '<div class="card aa-listcard"><div class="list">' + acctRows().concat([['briefcase', '接单工作台', '/work'], ['compass', '需求匹配实验室', '/matchlab'], ['wallet', '担保结算台（#13 验收）', '/escrow'], ['code', 'A2A 消息协议', '/protocol']], canSwitch() ? [['users', '切换演示主人', 'switch', c.name]] : [], [['help', '帮助与红线说明', '/help']])
+          .map(function (r) { return '<button class="list__item" data-act="' + (r[2] === 'switch' ? 'a2a:switch' : 'go') + '" data-to="' + r[2] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + ctx.esc(r[3] || '') + ctx.icon('chevRight', 'chev') + '</span></button>'; }).join('') + '</div></div>' +
         '<div class="foot-note">' + ctx.esc(W.DISCLAIMER) + '</div>';
       return { title: '我的', tab: 4, tag: true, html: html };
     },
@@ -645,7 +663,15 @@
       'a2a:switch': function (ctx) {
         if (document.documentElement.getAttribute('data-as')) { ctx.toast('演示台里每部手机的主人是固定的'); return; }
         ctx.sheet({ title: '切换演示主人', html: '<div class="note" style="margin-bottom:10px">' + ctx.icon('info') + '三位在线主人各有一只豚豚。多机演示请打开 demo.html。</div><div class="list">' + W.ONLINE.map(function (id) { var c = W.get(id); return '<button class="list__item" data-ret="' + id + '">' + ctx.av(id, 30) + '<span>' + c.name + ' · ' + c.building + '</span><span class="val">' + (id === me() ? '当前' : '') + '</span></button>'; }).join('') + '</div>' })
-          .then(function (id) { if (id && id !== me()) { ctx.save('me', id); location.reload(); } });
+          .then(function (id) {
+            if (!id || id === me()) return;
+            ctx.save('me', id);
+            var a = TT.account;
+            // 已用演示同学登录：切换时换成新身份的会话，保证「我是谁」只有一个答案
+            if (a && a.user && a.user.kind === 'seed') {
+              fetch('/api/auth/demo-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }), credentials: 'same-origin' }).catch(function () {}).then(function () { location.reload(); });
+            } else location.reload();
+          });
       }
     }
   });
@@ -770,11 +796,11 @@
   TT.page({
     id: 'wallet', match: /^\/wallet$/, live: true,
     render: function (ctx) {
-      var mine = me(), s = hub().state, rec = s.recon ? { ok: s.recon.ok, sum: s.recon.sum, escrow: s.recon.escrow } : (function () { var sum = 0; for (var k in s.bal) sum += s.bal[k]; var held = 0; for (var t in s.threads) held += s.threads[t].frozen || 0; return { ok: sum + s.escrow === A.INIT_BALANCE * W.CLASSMATES.length && held === s.escrow, sum: sum, escrow: s.escrow }; })();
+      var mine = me(), s = hub().state, rec = s.recon ? { ok: s.recon.ok, sum: s.recon.sum, escrow: s.recon.escrow } : (function () { var sum = 0; for (var k in s.bal) sum += s.bal[k]; var held = 0; for (var t in s.threads) held += s.threads[t].frozen || 0; return { ok: sum + s.escrow === A.INIT_BALANCE * Object.keys(s.bal).length && held === s.escrow, sum: sum, escrow: s.escrow }; })();
       var frozen = 0; hub().threads().forEach(function (th) { if (th.requester === mine) frozen += th.frozen || 0; });
       var mineL = s.ledger.filter(function (e) { return e.from === mine || e.to === mine; }).slice().reverse();
       var html = '<div class="kpis"><div class="kpi"><div class="k">可用</div><div class="v">' + fx(hub().balance()) + '</div></div><div class="kpi"><div class="k">我冻结中</div><div class="v">' + fx(frozen / 100) + '</div></div><div class="kpi"><div class="k">初始</div><div class="v">' + fx(A.INIT_BALANCE / 100) + '</div></div></div>' +
-        '<div class="note ' + (rec.ok ? 'note--green' : 'note--red') + '">' + ctx.icon(rec.ok ? 'checkCircle' : 'alert') + (rec.ok ? '全校账本已对平：' : '账本不平：') + '24 位同学余额 ' + fx(rec.sum / 100) + ' + 担保中 ' + fx(rec.escrow / 100) + ' = ' + fx((rec.sum + rec.escrow) / 100) + '</div>' +
+        '<div class="note ' + (rec.ok ? 'note--green' : 'note--red') + '">' + ctx.icon(rec.ok ? 'checkCircle' : 'alert') + (rec.ok ? '全校账本已对平：' : '账本不平：') + Object.keys(s.bal).length + ' 位同学余额 ' + fx(rec.sum / 100) + ' + 担保中 ' + fx(rec.escrow / 100) + ' = ' + fx((rec.sum + rec.escrow) / 100) + '</div>' +
         '<div class="card aa-listcard"><h3 class="sec-title" style="padding:10px 0 4px">' + ctx.icon('ledger') + '我的积分流水</h3>' +
         (mineL.length ? mineL.map(function (e) { var plus = e.to === mine; var th = s.threads[e.tid]; return '<button class="list__item" data-act="go" data-to="/t/' + e.tid + '">' + ctx.icon(e.kind === 'freeze' ? 'lock' : e.kind === 'refund' ? 'refund' : 'coins') + '<span>' + ({ freeze: '冻结', release: '放款', refund: '退回' })[e.kind] + ' · ' + ctx.esc(th ? th.task.title : e.tid) + '<small class="muted"> ' + hhmm(e.at) + '</small></span><span class="val" style="color:' + (plus ? 'var(--green)' : 'var(--ink)') + ';font-weight:700">' + (plus ? '+' : '−') + fx(e.amount / 100) + '</span></button>'; }).join('')
           : '<div class="empty">还没有积分变动</div>') + '</div>' +

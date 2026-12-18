@@ -1,6 +1,8 @@
 /*
  * 存储适配器：localStorage 单键快照 + 写锁（Web Locks 可用时跨标签串行）+ 版本校验。
  * 只读写本作品自己的键，重置不会碰浏览器里的其他数据。
+ * 服务模式（npm start）：Store.useServer() 后改由服务端数据库保存快照，动账走 /api/escrow/transact，
+ *   服务端同样用 Escrow.apply 记账，并按登录身份决定操作人；页面调用方式不变。
  */
 (function (root) {
   'use strict';
@@ -10,6 +12,7 @@
   var LOCK = 'saig13-escrow-write';
 
   var state = { snapshot: null, error: null, listeners: [] };
+  var server = null; // 服务模式：{ loading, actor, fixedActor, canAct, demo }
 
   function storageOk() {
     try {
@@ -44,6 +47,7 @@
   }
 
   function load() {
+    if (server) { if (!state.snapshot) refresh(); return state; }
     if (!storageOk()) {
       state.error = '浏览器禁止本地存储，无法保存沙盒数据（请勿使用无痕/禁用存储模式）';
       state.snapshot = null;
@@ -84,6 +88,7 @@
 
   // 一次事务：锁内读取最新快照 → 业务 apply → 写入 → 回读确认；失败保留旧状态。
   function transact(cmd) {
+    if (server) return remoteTransact(cmd);
     return withLock(function () {
       var latest = readRaw();
       if (latest.error || latest.empty) {
@@ -117,6 +122,12 @@
   }
 
   function reset() {
+    if (server) {
+      return post('/api/escrow/reset', {}).then(function (r) {
+        if (r.ok && r.snapshot) { state.snapshot = r.snapshot; state.error = null; emit({ reset: true }); }
+        return r.ok ? { ok: true } : { ok: false, error: { code: 'REMOTE', message: r.error || '重置失败' } };
+      });
+    }
     return withLock(function () {
       var prev = state.snapshot;
       var fresh = E.createSnapshot(Date.now(), { roundNo: prev ? prev.roundNo + 1 : 1 });
@@ -143,7 +154,7 @@
 
   // 其他标签页写入后同步
   root.addEventListener('storage', function (ev) {
-    if (ev.key !== KEY) return;
+    if (server || ev.key !== KEY) return;
     var r = readRaw();
     if (r.error) {
       state.error = r.error;
@@ -165,8 +176,62 @@
     try { root.localStorage.setItem(UI_KEY, JSON.stringify(obj)); } catch (e) { /* UI 偏好丢失可接受 */ }
   }
 
+  /* ---------- 服务模式 ---------- */
+  function post(url, body) {
+    return root.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: '服务返回异常（' + r.status + '）' }; }); })
+      .catch(function () { return { ok: false, error: '连接服务端失败' }; });
+  }
+  function applyServerInfo(j) {
+    server.actor = j.actor || null;
+    server.fixedActor = !!j.fixedActor;
+    server.canAct = j.canAct !== false;
+    server.demo = j.demo !== false;
+    server.denied = j.canAct === false ? (j.error || '无权操作') : null;
+  }
+  function refresh() {
+    if (!server) return Promise.resolve(state);
+    var ui = loadUi();
+    return root.fetch('/api/escrow/state' + (ui.role ? '?as=' + encodeURIComponent(ui.role) : ''), { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        server.loading = false;
+        if (!j || !j.ok || !j.snapshot) { state.error = (j && j.error) || '服务端没有返回担保台数据'; state.snapshot = null; emit({ fatal: true }); return state; }
+        var v = E.validateSnapshot(j.snapshot);
+        if (!v.ok) { state.error = v.error; state.snapshot = null; emit({ fatal: true }); return state; }
+        applyServerInfo(j);
+        var moved = !state.snapshot || state.snapshot.version !== j.snapshot.version || state.snapshot.round !== j.snapshot.round;
+        state.snapshot = j.snapshot; state.error = null;
+        if (moved) emit({ external: true });
+        return state;
+      })
+      .catch(function () { server.loading = false; return state; });
+  }
+  function remoteTransact(cmd) {
+    return post('/api/escrow/transact', { cmd: cmd }).then(function (r) {
+      if (r.snapshot) {
+        var moved = !state.snapshot || state.snapshot.version !== r.snapshot.version || state.snapshot.round !== r.snapshot.round;
+        state.snapshot = r.snapshot; state.error = null;
+        if (moved) emit({ settled: r.settled || [] });
+      }
+      if (r.actor) server.actor = r.actor;
+      var err = r.error ? (typeof r.error === 'string' ? { code: 'REMOTE', message: r.error } : r.error) : null;
+      return { ok: !!r.ok, duplicate: !!r.duplicate, result: r.result || null, error: err, settled: r.settled || [], snapshot: state.snapshot, changed: !!r.ok };
+    });
+  }
+  /** 切到服务模式（client.js 连上服务端后调用） */
+  function useServer() {
+    if (server) return;
+    server = { loading: true, actor: null, fixedActor: false, canAct: true, demo: true, denied: null };
+    state.snapshot = null; state.error = null;
+    refresh();
+  }
+
   root.Store = {
     KEY: KEY,
+    useServer: useServer,
+    refresh: refresh,
+    get server() { return server; },
     load: load,
     transact: transact,
     reset: reset,

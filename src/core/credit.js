@@ -240,9 +240,10 @@
 
   function generate(seed) {
     var g = makeGen(seed);
-    var ids = W.CLASSMATES.map(function (c) { return c.id; });
+    var SEEDS = W.SEED || W.CLASSMATES; // 历史订单只在 24 位种子同学之间生成，注册新同学不改变它
+    var ids = SEEDS.map(function (c) { return c.id; });
     var prof = {};
-    W.CLASSMATES.forEach(function (c) {
+    SEEDS.forEach(function (c) {
       var p = PROFILE[c.id] || {};
       prof[c.id] = {
         q: p.q != null ? p.q : 4.0 + g.rnd() * 0.6,

@@ -9,7 +9,10 @@
  *                                     每台手机各开一条时再多开两个页面，图片和接口请求就会排队卡住。
  *   POST /api/a2a/cmd                 主人指令 {op: publish|answer|act|rules|prefs|simulate, owner, ...}
  *   GET  /api/a2a/feed                SSE：演示台协议监视器（在线主人相关互助单的消息信封，不计为真人）
- *   POST /api/a2a/reset               重置演示数据
+ *   POST /api/a2a/reset               重置演示数据（演示模式或管理员）
+ * 身份：extra.authorize(req, owner) 决定能不能以某位主人的身份收状态、发指令（server/auth.js 的 canActAs）；
+ *       平台介入（admin）只走管理后台接口；人工复核裁决（resolve）上线模式只走管理后台，演示模式保留小程序里的「人工复核（演示）」按钮。
+ * 持久化：opts.store（server/db/hubstore.js）——启动时从数据库恢复引擎状态，之后每次变化写穿到数据库。
  * 有 SSE 连接的主人 = 真人（豚豚遇到花积分/见面/透露位置会等 TA 决定）；其余同学的主人由模拟决策。
  *
  * 豚豚说人话（配置了模型密钥时，opts.ai = { client, config }）：
@@ -98,12 +101,36 @@ function createBus(opts = {}) {
   const clients = new Set(); // {owners: [id...], feed: bool, res}
   const feeds = new Set(); // 演示台监视器
   const lastSeen = {}; // owner -> ts（断线宽限）
+  const simulate = () => (typeof opts.simulate === 'function' ? opts.simulate() : opts.simulate !== false);
   const isHuman = (id) => {
+    const p = W.get(id);
+    if (p && p.registered) return true; // 注册的真实同学从不被模拟：要主人决定的事一直等 TA 上线处理
+    if (!simulate()) return true; // 关闭模拟：所有人都等主人亲自决定
     for (const c of clients) if (c.owners.includes(id)) return true;
     return lastSeen[id] && now() - lastSeen[id] < HUMAN_GRACE_MS;
   };
-  let core = A.createHub({ seed: 'tuntun-demo', isHuman, timing: opts.timing });
+  const store = opts.store || null;
+  function freshCore(state) {
+    const h = A.createHub({ seed: 'tuntun-demo', isHuman, timing: opts.timing, state: state || undefined });
+    W.CLASSMATES.forEach((c) => h.addPerson(c.id)); // 每位同学（含注册的）都有账户
+    return h;
+  }
+  let core = freshCore(store ? store.load() : null);
   let pending = null;
+  let dirRev = 1; // 注册同学目录的版本：变了就随状态把公开资料推给浏览器
+  const escrowV = typeof opts.escrowVersion === 'function' ? opts.escrowVersion : () => null;
+  /* ---------- 持久化：变化后 60ms 内合并写一次 ---------- */
+  let saveTimer = null;
+  function persistNow() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    if (!store) return;
+    try { store.save(core.state, now()); } catch (e) { log(`[db] 写入失败：${e && e.message}`); }
+  }
+  function persistSoon() {
+    if (!store || saveTimer) return;
+    saveTimer = setTimeout(() => { saveTimer = null; persistNow(); }, 60);
+  }
+  const people = () => W.CLASSMATES.filter((c) => c.registered).map(W.publicProfile);
 
   function online() {
     const seen = new Set();
@@ -113,8 +140,11 @@ function createBus(opts = {}) {
   function push(c) {
     if (c.res.writableEnded || c.res.destroyed) return;
     const on = online();
+    const dir = c.dirRev !== dirRev ? people() : undefined; // 注册同学目录只在变化时带上
+    c.dirRev = dirRev;
+    const ev = escrowV();
     // owner 放在第一个字段：演示台父页面只用正则取出 owner 分发，原始字符串交给各手机自己解析
-    c.owners.forEach((o) => c.res.write(`event: state\ndata: ${JSON.stringify({ owner: o, state: viewFor(core, o), online: on })}\n\n`));
+    c.owners.forEach((o) => c.res.write(`event: state\ndata: ${JSON.stringify({ owner: o, state: viewFor(core, o), online: on, people: dir, escrowV: ev })}\n\n`));
     if (c.feed) pushFeed(c.res);
   }
   function feedData() {
@@ -230,6 +260,7 @@ function createBus(opts = {}) {
       it.m.text = r.text;
       it.m.ai = { source: 'saig', model: r.model };
       say.stats.done++;
+      persistSoon(); // 改写后的话也落库
       broadcast();
     } catch (e) {
       const code = (e && e.code) || 'INTERNAL';
@@ -258,8 +289,9 @@ function createBus(opts = {}) {
   const sayTimer = ai ? setInterval(sayPump, SC.pumpMs) : null;
   if (sayTimer && sayTimer.unref) sayTimer.unref();
 
-  function wire() { core.on(() => { try { sayScan(); } catch (e) { log(`[a2a] 改写排队出错：${e && e.message}`); } broadcast(); }); }
+  function wire() { core.on(() => { try { sayScan(); } catch (e) { log(`[a2a] 改写排队出错：${e && e.message}`); } persistSoon(); broadcast(); }); }
   wire();
+  persistNow(); // 首次启动：把初始状态写进数据库
 
   const timer = setInterval(() => {
     try { core.tick(now()); } catch (e) { log(`[a2a] tick 出错：${e && e.message}`); }
@@ -297,8 +329,11 @@ function createBus(opts = {}) {
 
   async function handle(req, res, pathname, extra = {}) {
     const url = new URL(req.url, 'http://x');
+    const authorize = extra.authorize || (() => ({ ok: true }));
+    const demo = extra.demo !== false;
+    const isAdmin = extra.isAdmin || (() => false);
     if (pathname === '/api/a2a/health' && (req.method === 'GET' || req.method === 'HEAD')) {
-      return send(res, 200, { ok: true, mode: 'server', protocol: A.V, online: online(), ai: extra.ai || { configured: false }, ttSay: sayStats() });
+      return send(res, 200, { ok: true, mode: 'server', protocol: A.V, demo, db: !!store, online: online(), ai: extra.ai || { configured: false }, ttSay: sayStats() });
     }
     if (pathname === '/api/a2a/stream' && req.method === 'GET') {
       const raw = (url.searchParams.get('owners') || url.searchParams.get('owner') || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -306,6 +341,12 @@ function createBus(opts = {}) {
       const feed = url.searchParams.get('feed') === '1';
       if (owners.length > 8) return send(res, 400, { ok: false, error: '一条连接最多 8 位主人' });
       if ((!owners.length && !feed) || owners.some((o) => !W.get(o))) return send(res, 400, { ok: false, error: '未知主人' });
+      if (feed && !demo && !isAdmin(req)) return send(res, 403, { ok: false, error: '协议监视器只在演示模式或管理员可用' });
+      for (const o of owners) {
+        const a = authorize(req, o);
+        if (!a.ok) return send(res, a.status || 403, { ok: false, error: a.error || '无权查看' });
+      }
+      if (owners.length > 1 && !demo) return send(res, 403, { ok: false, error: '一条连接只能看自己的账号' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
       res.write('retry: 1500\n\n');
       const c = { owners, feed, res };
@@ -321,6 +362,7 @@ function createBus(opts = {}) {
       return;
     }
     if (pathname === '/api/a2a/feed' && req.method === 'GET') {
+      if (!demo && !isAdmin(req)) return send(res, 403, { ok: false, error: '协议监视器只在演示模式或管理员可用' });
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', Connection: 'keep-alive' });
       res.write('retry: 1500\n\n');
       feeds.add(res);
@@ -331,6 +373,14 @@ function createBus(opts = {}) {
     if (pathname === '/api/a2a/cmd' && req.method === 'POST') {
       let body;
       try { body = await readBody(req); } catch (e) { return send(res, e.status || 400, { ok: false, error: e.message }); }
+      const who = authorize(req, String(body.owner || ''));
+      if (!who.ok) return send(res, who.status || 403, { ok: false, error: who.error || '无权操作' });
+      if (body.op === 'act' && body.action === 'admin') return send(res, 403, { ok: false, error: '平台介入只能在管理后台操作' });
+      if (body.op === 'act' && body.action === 'resolve') {
+        if (!demo) return send(res, 403, { ok: false, error: '人工复核由平台管理员在管理后台处理' });
+        body.data = { result: body.data && body.data.result === 'refund' ? 'refund' : 'release' }; // 演示模式的「人工复核（演示）」按钮：不接受自报的复核人和说明
+      }
+      if (body.op === 'simulate' && !demo) return send(res, 403, { ok: false, error: '模拟发单只在演示模式可用' });
       let out;
       try { out = command(body); } catch (e) {
         log(`[a2a] 指令出错：${e && e.message}`);
@@ -340,18 +390,47 @@ function createBus(opts = {}) {
       return send(res, 200, Object.assign({}, out, { state: viewFor(core, body.owner) }));
     }
     if (pathname === '/api/a2a/reset' && req.method === 'POST') {
-      core = A.createHub({ seed: 'tuntun-demo', isHuman, timing: opts.timing });
-      sayReset();
-      wire();
-      broadcast();
+      if (!demo && !isAdmin(req)) return send(res, 403, { ok: false, error: '重置演示数据需要管理员' });
+      reset();
+      if (extra.onReset) extra.onReset(req);
       return send(res, 200, { ok: true });
     }
     return send(res, 404, { ok: false, error: '未找到' });
   }
 
+  /** 重置 A2A 数据（演示重置 / 后台）：清库、重建引擎（banned 名单保留在账号表里，由调用方重新下发） */
+  function reset() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    if (store) store.clear();
+    core = freshCore(null);
+    sayReset();
+    wire();
+    persistNow();
+    broadcast();
+  }
+
   return {
     handle,
     command,
+    reset,
+    flush: persistNow,
+    /** 注册了新同学：放进世界、开户，并把公开资料推给在线页面 */
+    addPerson(profile) {
+      const c = W.addPerson(profile);
+      if (!c) return null;
+      core.addPerson(c.id);
+      dirRev++;
+      broadcast();
+      return c;
+    },
+    setBanned(id, on) { core.setBanned(id, on); },
+    /** 后台操作：resolve（人工复核裁决）/ admin（平台介入：cancel、refund、release） */
+    adminAct(tid, action, data) {
+      if (action !== 'resolve' && action !== 'admin') return { ok: false, error: '不支持的后台操作' };
+      return core.act('admin', String(tid || ''), action, data || {}, now());
+    },
+    notify: broadcast,
+    get dirRev() { return dirRev; },
     get core() { return core; },
     viewFor: (owner) => viewFor(core, owner),
     online,
@@ -359,6 +438,7 @@ function createBus(opts = {}) {
     sayStats,
     sayPump,
     close() {
+      persistNow();
       closed = true;
       clearInterval(timer);
       clearInterval(ping);

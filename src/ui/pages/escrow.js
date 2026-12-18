@@ -392,9 +392,20 @@
   }
 
   /* ---------- 公共卡片 ---------- */
+  // 服务模式下登录了小禾 / 阿川 / 管理员：身份由账号决定，不能切换
+  function fixedRole() { return S.server && S.server.fixedActor ? S.server.actor : null; }
   function roleSeg(ctx, compact) {
+    if (S.server && S.server.canAct === false) {
+      return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="只读"><div class="note note--amber">' + ctx.icon('lock') + '<span>' + ctx.esc(S.server.denied || '当前账号只能查看') + '</span></div></section>';
+    }
+    var fx = fixedRole();
+    if (fx) {
+      if (ui.role !== fx) ui.role = fx;
+      return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="当前身份">' +
+        '<div class="es-role__head"><span>' + ctx.icon('user') + '当前身份：' + (fx === 'reviewer' ? '平台复核员' : rFull(fx)) + '</span><small>按登录账号确定 · 服务端记账</small></div></section>';
+    }
     return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="模拟身份">' +
-      '<div class="es-role__head"><span>' + ctx.icon('swap') + '模拟身份</span><small>单机演示切换 · 不是登录 · 不动账</small></div>' +
+      '<div class="es-role__head"><span>' + ctx.icon('swap') + '模拟身份</span><small>演示切换 · 不是登录 · 不动账</small></div>' +
       '<div class="seg seg--pill es-role__seg" role="group" aria-label="切换模拟身份">' + ROLES.map(function (r) {
         var on = r === ui.role;
         return '<button type="button" class="' + (on ? 'on' : '') + '" aria-pressed="' + on + '" data-act="escrow:role" data-role="' + r + '">' + (r === 'reviewer' ? '复核员' : rFull(r)) + '</button>';
@@ -700,6 +711,9 @@
   }
 
   function fatalPage(ctx) {
+    if (S.server && S.server.loading) {
+      return { title: '担保结算台', back: '/me', tab: null, tag: true, html: '<section class="card card--pad">' + ctx.aiThinking('正在从服务端读取担保台…') + '</section>' };
+    }
     return {
       title: '担保结算台', back: '/me', tab: null, tag: true,
       html: '<section class="card card--pad" role="alert"><div class="note note--red">' + ctx.icon('alert') + '<span><b>沙盒数据异常，已停止动账</b><br>' + ctx.esc(S.error || '未知原因') + '</span></div>' +
@@ -1265,6 +1279,7 @@
   var defs = {
     'escrow:role': function (ctx, el) {
       var r = el.getAttribute('data-role');
+      if (fixedRole()) { ctx.toast('已登录账号的身份由服务端确定，不能切换', 'info'); return; }
       if (ROLES.indexOf(r) < 0 || r === ui.role) return;
       ui.role = r; persistUi();
       refresh();

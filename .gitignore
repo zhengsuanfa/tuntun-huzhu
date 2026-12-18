@@ -2,6 +2,11 @@
 .env.local
 node_modules/
 tmp/
+# 数据库与备份（账号、会话、订单都在里面，绝不进仓库）
+data/
+*.db
+*.db-wal
+*.db-shm
 *.log
 .DS_Store
 

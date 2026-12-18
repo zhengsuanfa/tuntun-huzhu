@@ -122,7 +122,7 @@
     var nRecords = d.orders.length;
     var html = '' +
       '<div class="card cr-hero">' +
-        '<div class="cr-hero__who">' + ctx.av(me, 50) + '<div><b>' + ctx.esc(c.name) + '</b><div class="cr-sub">' + ctx.esc(c.major) + ' · 虚构示例</div></div></div>' +
+        '<div class="cr-hero__who">' + ctx.av(me, 50) + '<div><b>' + ctx.esc(c.name) + '</b><div class="cr-sub">' + ctx.esc(c.major) + (c.registered ? ' · 注册同学' : ' · 虚构示例') + '</div></div></div>' +
         '<div class="cr-hero__label">信用分</div>' +
         '<div class="cr-hero__score"><span class="cr-hero__num">' + r.score + '</span>' + lv(r) + '</div>' +
         '<div class="bar cr-hero__bar"><i style="width:' + r.score + '%"></i></div>' +

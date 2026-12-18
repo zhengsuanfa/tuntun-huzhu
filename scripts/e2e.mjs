@@ -37,8 +37,11 @@ const errors = [];
 const checks = [];
 const ok = (cond, what) => { checks.push([!!cond, what]); if (!cond) console.error('✗ ' + what); else console.log('✓ ' + what); };
 
-async function phone(as, route) {
+async function phone(as, route, fixedClock) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  // 「今天 18:30 前」会被解析成「距现在 N 分钟」，匹配排序里的时间分随之变化：
+  // 发单的手机把钟固定在当天 16:00，任何时刻跑测试，第一轮问到的都是同样三位同学
+  if (fixedClock) { const d = new Date(); d.setHours(16, 0, 0, 0); await ctx.clock.setFixedTime(d); }
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(as + ': ' + e));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(m.text())) errors.push(as + ': ' + m.text()); });
@@ -55,7 +58,7 @@ async function shot(page, name, full) {
 const text = (page) => page.locator('#view').innerText();
 
 try {
-  const X = await phone('xiaohe', '#/tt');
+  const X = await phone('xiaohe', '#/tt', true);
   const L = await phone('lin', '#/work');
   const C = await phone('chen', '#/work');
   ok(true, '三部手机进入服务模式（同一校园，SSE 实时同步）');
@@ -223,6 +226,117 @@ try {
     down = false;
     const back = await p.waitForFunction(() => window.TT && TT.hub && TT.hub.ready && TT.hub.mode === 'server', null, { timeout: 15000 }).then(() => true, () => false);
     ok(back, '服务端回来后页面自动刷新，切回服务模式（可接真实模型）');
+    await ctx.close();
+  }
+
+  // 8) 账号：在小程序里注册新同学 → 自动登录、开户 → 用自己的豚豚发单；其他同学的手机认得 TA；退出登录
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push('register: ' + e));
+    await p.goto(`${base}/index.html#/register`, { waitUntil: 'load' });
+    await p.waitForSelector('#acReg');
+    const id = 'xm' + String(Date.now()).slice(-6);
+    await p.fill('#rgName', '小满');
+    await p.fill('#rgId', id);
+    await p.fill('#rgPw', 'abc12345');
+    await p.selectOption('#rgBuilding', '北区 1 栋');
+    await p.click('[data-act="ac:persona"][data-p="lively"]');
+    await p.click('.ac-submit');
+    await sleep(400);
+    ok(/同意/.test(await text(p)), '没勾选「虚拟积分 / 不填隐私」说明不能注册');
+    await p.check('#rgAgree');
+    await p.click('.ac-submit');
+    await p.waitForFunction((uid) => window.TT && TT.account && TT.account.user && TT.account.user.id === uid && TT.me() === uid && TT.hub.ready && TT.hub.mode === 'server', id, { timeout: 10000 });
+    ok(/注册同学 · 账号 /.test(await text(p)) && /100/.test(await text(p)), `注册后自动登录，「我的」显示注册同学账号、开户 100 积分（${id}）`);
+    await shot(p, '08-注册后的我的.png');
+    await p.evaluate(() => { location.hash = '/tt'; });
+    await p.click('[data-act="a2a:example"] >> nth=1');
+    await p.waitForSelector('[data-act="a2a:publish"]');
+    await p.click('[data-act="a2a:publish"]');
+    await p.waitForFunction(() => TT.hub.threads().length > 0, null, { timeout: 8000 });
+    const mine = Object.values(srv.bus.core.state.threads).filter((t) => t.requester === id);
+    ok(mine.length === 1, '注册同学用自己的豚豚发出互助单（服务端记在 TA 名下）');
+    const known = await X.evaluate((uid) => { const c = TTWorld.get(uid); return c ? { name: c.name, dorm: c.private.dorm, phone: c.private.phone } : null; }, id);
+    ok(known && known.name === '小满' && !known.dorm && !known.phone, '其他同学的手机实时认得新同学（只有公开资料，没有任何隐私字段）');
+    const forged = await X.evaluate((uid) => fetch('/api/a2a/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'act', owner: uid, tid: 'x', action: 'cancel' }) }).then((r) => r.status), id);
+    ok(forged === 401, `别人的页面冒充注册同学发指令被拒（${forged}）`);
+    await p.evaluate(() => { location.hash = '/account'; });
+    await p.waitForSelector('[data-act="ac:logout"]');
+    await p.click('[data-act="ac:logout"]');
+    await p.click('.sheet [data-ret="yes"]');
+    await p.waitForFunction(() => window.TT && TT.account && TT.account.ready && !TT.account.user, null, { timeout: 8000 });
+    ok(true, '退出登录后回到演示身份');
+    await ctx.close();
+  }
+
+  // 9) #13 担保台在服务模式下由服务端数据库记账：页面刷新、换浏览器都看到同一本账
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push('escrow: ' + e));
+    await p.goto(`${base}/index.html?as=xiaohe#/escrow`, { waitUntil: 'load' });
+    await p.waitForFunction(() => window.Store && Store.server && Store.snapshot, null, { timeout: 8000 });
+    await p.waitForSelector('.es-kpis');
+    const v0 = srv.escrow.snapshot.version;
+    const r = await p.evaluate(() => Store.transact({ type: 'create', actor: 'xiaohe', title: 'E2E 帮取快递', amount: '6', timeoutSec: 60, requestId: 'e2e-' + Date.now(), round: Store.snapshot.round }));
+    ok(r.ok && srv.escrow.snapshot.version > v0, '担保台下单走 /api/escrow/transact，服务端快照版本前进');
+    const local = await p.evaluate(() => localStorage.getItem('saig13-escrow/v1/snapshot'));
+    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p2 = await ctx2.newPage();
+    await p2.goto(`${base}/index.html?as=achuan#/escrow`, { waitUntil: 'load' });
+    await p2.waitForFunction(() => window.Store && Store.snapshot && Store.snapshot.orderIds.length > 0, null, { timeout: 8000 });
+    await p2.waitForSelector('.es-kpis');
+    ok(/E2E 帮取快递/.test(await text(p2)) && (!local || !/E2E 帮取快递/.test(local)), '另一个浏览器打开担保台看到同一笔订单（数据在服务端，不在本机缓存）');
+    await ctx.close();
+    await ctx2.close();
+  }
+
+  // 10) 管理后台：管理员登录 → 总览、用户、互助单（含 A2A 时间线）、账本、风控、系统各页有真实数据；同学账号进不了后台
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+    const a = await ctx.newPage();
+    a.on('pageerror', (e) => errors.push('admin: ' + e));
+    a.on('console', (m) => { if (m.type() === 'error' && !/401|403|Failed to load resource/.test(m.text())) errors.push('admin: ' + m.text()); });
+    await a.goto(`${base}/admin.html`, { waitUntil: 'load' });
+    await a.waitForSelector('input[autocomplete="current-password"]', { timeout: 8000 });
+    const pageText = () => a.locator('body').innerText();
+    ok(!/tuntun-admin-2026/.test(await a.content()), '后台登录页不出现任何密码');
+    await a.fill('input[autocomplete="username"]', 'xiaohe');
+    await a.fill('input[autocomplete="current-password"]', 'tuntun2026');
+    await a.press('input[autocomplete="current-password"]', 'Enter');
+    await a.waitForFunction(() => /没有后台权限/.test(document.body.innerText), null, { timeout: 6000 }).catch(() => {});
+    ok(/没有后台权限/.test(await pageText()), '同学账号登录后台被拒（没有后台权限）');
+    await a.fill('input[autocomplete="username"]', 'admin');
+    await a.fill('input[autocomplete="current-password"]', 'tuntun-admin-2026');
+    await a.press('input[autocomplete="current-password"]', 'Enter');
+    await a.waitForFunction(() => !document.querySelector('input[autocomplete="current-password"]') || !document.querySelector('input[autocomplete="current-password"]').offsetParent, null, { timeout: 8000 });
+    await sleep(800);
+    const ov = await pageText();
+    ok(/总览/.test(ov) && /演示模式/.test(ov), '管理员登录后进入总览（显示演示模式）');
+    await shot(a, '10-管理后台总览.png', true);
+    const visit = async (hash, re, what) => {
+      await a.evaluate((h) => { location.hash = h; }, hash);
+      const hit = await a.waitForFunction((src) => new RegExp(src).test(document.body.innerText), re.source, { timeout: 8000 }).then(() => true, () => false);
+      ok(hit, what);
+      return hit;
+    };
+    const regUser = Object.values(srv.bus.core.state.threads).map((t) => t.requester).find((id) => /^xm\d+$/.test(id));
+    await visit('#/users', /小满/, '用户页列出刚注册的同学');
+    const anyTid = srv.bus.core.state.order[0];
+    const anyTitle = srv.bus.core.state.threads[anyTid].task.title;
+    await visit('#/threads', new RegExp(anyTitle), `互助单页列出真实订单（${anyTitle}）`);
+    await visit('#/threads/' + anyTid, /task\.offer|豚豚|SAIG|规则/, '互助单详情显示 A2A 消息时间线');
+    await visit('#/ledger', /对平|对账/, '账本页显示对账结果');
+    await visit('#/risk', /互刷|刷分/, '风控页显示 #14 刷分识别线索');
+    await visit('#/system', /users/, '系统页列出数据库表');
+    await shot(a, '10-管理后台系统.png', true);
+    const audit = srv.db.all("SELECT action FROM audit_log WHERE actor = 'admin'").map((r) => r.action);
+    ok(audit.includes('login'), '管理员登录写进审计日志');
+    if (regUser) {
+      const banned = await a.evaluate((id) => fetch('/api/admin/users/' + id + '/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'banned', reason: 'E2E 停用测试' }) }).then((r) => r.json()), regUser);
+      ok(banned.ok && banned.user.status === 'banned' && srv.bus.core.publish(regUser, srv.bus.core.state.threads[srv.bus.core.state.order[0]].task, Date.now()).ok === false, '后台停用注册同学后，TA 的豚豚不能再发单');
+    }
     await ctx.close();
   }
 } catch (e) {

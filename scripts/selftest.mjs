@@ -37,6 +37,7 @@ const LABEL = {
   'persona.test.js': '#16 豚豚性格（三种性格说话一致）',
   'diary.test.js': '#16 豚豚日记（与协商记录一致、分享图）',
   'server.test.js': 'SAIG 接入：服务端路由（模拟上游）',
+  'platform.test.js': '平台：SQLite 持久化与重启恢复、账号会话、防冒充、上线模式、#13 服务端记账、管理后台',
   'saig.test.js': 'SAIG 接入：配置、错误分类、并发与重试',
 };
 p('## 1. 单元与集成测试（node --test）');
@@ -100,7 +101,7 @@ p('## 5. 红线与交付物扫描');
 p();
 const walk = (dir, out = []) => {
   for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-    if (['node_modules', '.git', 'evidence', 'tmp', 'ref'].includes(e.name)) continue;
+    if (['node_modules', '.git', 'evidence', 'tmp', 'ref', 'data'].includes(e.name)) continue;
     const rel = path.join(dir, e.name);
     if (e.isDirectory()) walk(rel, out); else out.push(rel);
   }
@@ -112,7 +113,7 @@ const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const scan = (re, list) => list.filter((f) => re.test(read(f)));
 const checks = [];
 const check = (ok, what, detail) => { checks.push([ok, what, detail]); if (!ok) allOk = false; };
-const uiFiles = textFiles.filter((f) => /^(src\/|index\.html|demo\.html)/.test(f));
+const uiFiles = textFiles.filter((f) => /^(src\/|index\.html|demo\.html|admin\.html|guide\.html)/.test(f));
 // 只识别用户输入里的 ¥ 的正则（如「¥15」→ 提示改用积分）不算展示
 const yen = uiFiles.filter((f) => read(f).split('\n').some((l) => /[¥￥]/.test(l) && !/\/\(.*[¥￥].*\)\/\.test\(/.test(l)));
 check(!yen.length, '界面与引擎不展示 ¥ 符号（识别用户输入的正则除外）', yen.join('、'));
@@ -122,7 +123,7 @@ const secretHits = scan(secretRe, textFiles.filter((f) => !f.startsWith('tests/'
 check(!secretHits.length, '仓库文件中没有密钥样式字符串（测试用假密钥除外）', secretHits.join('、'));
 const envIgnored = /^\.env$/m.test(read('.gitignore'));
 check(!files.includes('.env') || envIgnored, '.env 只留在本机（已被 .gitignore 忽略，打包脚本排除并扫描）', files.includes('.env') ? '本机 .env 存放 SAIG Key，不进仓库、不进提交包' : '');
-const feHits = scan(/SAIG_API_KEY|llm\.markyin\.com/, textFiles.filter((f) => /^(src\/|index\.html|demo\.html|prototype\/)/.test(f)));
+const feHits = scan(/SAIG_API_KEY|llm\.markyin\.com/, textFiles.filter((f) => /^(src\/|index\.html|demo\.html|admin\.html|guide\.html|prototype\/)/.test(f)));
 check(!feHits.length, '前端代码不出现密钥变量名或上游地址（只调自家 /api）', feHits.join('、'));
 const privRe = /\/Users\/|scratch-workspaces|@gmail\.com/;
 const privHits = scan(privRe, textFiles);

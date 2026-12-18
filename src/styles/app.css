@@ -102,3 +102,25 @@ textarea.textarea { color: var(--ink); }
 .ai-thinking i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: aiDot 1s infinite ease-in-out; }
 .ai-thinking i:nth-child(2) { animation-delay: .15s; } .ai-thinking i:nth-child(3) { animation-delay: .3s; }
 @keyframes aiDot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+
+/* ---------- 账号：登录 / 注册 / 账号与安全 ---------- */
+.ac-hero { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 8px 18px 14px; }
+.ac-hero img { filter: drop-shadow(0 10px 16px rgba(47,120,250,.16)); }
+.ac-hero h2 { margin: 4px 0 0; font-size: 21px; color: var(--ink); letter-spacing: .3px; }
+.ac-hero p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); max-width: 290px; }
+.ac-hero--sm { padding-top: 2px; }
+.ac-card { margin-bottom: 12px; }
+.ac-card .field:first-child, .ac-card .sec-title + .field { margin-top: 0; }
+.ac-card .sec-title { margin-bottom: 8px; }
+.ac-hint { font-weight: 400; font-size: 12px; color: var(--ink-3); margin-left: 8px; }
+.ac-err { margin-top: 12px; }
+.ac-submit { width: 100%; margin-top: 16px; }
+.ac-wide { width: 100%; margin-top: 12px; }
+.ac-logout { margin: 4px 0 8px; }
+.ac-switch { margin: 12px 0 0; text-align: center; font-size: 13.5px; color: var(--ink-3); }
+.ac-switch a { color: var(--blue-ink); font-weight: 700; text-decoration: none; }
+.ac-seg { display: grid; grid-template-columns: repeat(3, 1fr); }
+.ac-agree { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; margin-top: 14px; font-size: 12.5px; line-height: 1.55; color: var(--ink-2); }
+.ac-agree input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blue); }
+.ac-me b { font-size: 17px; }
+.ac-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12.5px; color: var(--ink-3); }

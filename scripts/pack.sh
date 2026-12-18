@@ -40,11 +40,12 @@ TASKS = {
 }
 only = [a for a in sys.argv[1:] if a in TASKS] or list(TASKS)
 
-COMMON_FILES = ['README.md', 'index.html', 'demo.html', 'guide.html', 'package.json', 'package-lock.json', '.env.example', '.gitignore']
+COMMON_FILES = ['README.md', 'index.html', 'demo.html', 'guide.html', 'admin.html', 'package.json', 'package-lock.json', '.env.example', '.gitignore', '.dockerignore', 'Dockerfile']
 COMMON_DIRS = ['assets', 'src', 'server', 'scripts', 'tests', 'prototype', 'docs']
-SKIP_DIRS = {'node_modules', 'evidence', 'tmp', '.git', 'dev', '__pycache__'}
+SKIP_DIRS = {'node_modules', 'evidence', 'tmp', '.git', 'dev', '__pycache__', 'data', 'backups'}
 PROTO_REFS = set(re.findall(r'ref/([0-9]+\.png)', open(os.path.join(ROOT, 'prototype', 'index.html'), encoding='utf-8').read())) if os.path.exists(os.path.join(ROOT, 'prototype', 'index.html')) else set()
 SKIP_FILES = {'.DS_Store', '.env', '.env.local'}
+SKIP_EXT = {'.db', '.db-wal', '.db-shm'}
 SECRET = re.compile(r'(sk-[A-Za-z0-9_\-]{16,}|Bearer\s+[A-Za-z0-9_\-\.]{20,}|SAIG_API_KEY\s*=\s*[A-Za-z0-9_\-\.]{16,})')
 PRIVATE = re.compile(r'(/Users/[^/\s"\']+|/private/tmp/|scratch-workspaces|[A-Za-z0-9._%+-]+@(?:gmail|qq|163|126|outlook|hotmail|icloud)\.com)')
 TEXT_EXT = {'.js', '.mjs', '.json', '.md', '.html', '.css', '.svg', '.sh', '.txt', '.example', ''}
@@ -54,7 +55,7 @@ def walk(rel):
   for d, dirs, files in os.walk(base):
     dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
     for f in sorted(files):
-      if f in SKIP_FILES: continue
+      if f in SKIP_FILES or os.path.splitext(f)[1] in SKIP_EXT: continue
       if os.path.basename(d) == 'ref' and f not in PROTO_REFS: continue
       yield os.path.relpath(os.path.join(d, f), ROOT)
 

@@ -27,7 +27,12 @@ if [ -z "${SAIG_API_KEY:-}" ] && ! env_file_has_key; then
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "[start] 未找到 Node.js，请先安装 Node 18 及以上版本。" >&2
+  echo "[start] 未找到 Node.js，请先安装 Node 22.13 及以上版本。" >&2
+  exit 1
+fi
+# 数据库用 Node 自带的 SQLite（node:sqlite），需要 Node 22.13+
+if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)'; then
+  echo "[start] 当前 Node $(node -v) 太旧：数据库需要 Node 22.13 及以上版本（自带 SQLite）。" >&2
   exit 1
 fi
 

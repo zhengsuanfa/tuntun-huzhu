@@ -11,13 +11,14 @@
 
 ## 快速开始
 
-需要 Node.js 18 或更高版本。运行时零依赖；`npm install` 只为截图和端到端测试安装 `playwright-core`，它使用本机 Chrome。
+需要 Node.js **22.13** 或更高版本（数据库用 Node 自带的 SQLite）。运行时零依赖；`npm install` 只为截图和端到端测试安装 `playwright-core`，它使用本机 Chrome。
 
 ```bash
 cd tuntun
-npm start          # 服务模式：http://127.0.0.1:8616/   演示导航：/guide.html   三机演示台：/demo.html
+npm start          # 服务模式：http://127.0.0.1:8616/   演示导航：/guide.html   三机演示台：/demo.html   管理后台：/admin.html
 npm test           # 全部单测（node --test）
-npm run e2e        # 三部无头手机走完一单（#11）
+npm run backup     # 备份数据库到 data/backups/
+npm run e2e        # 三部无头手机走完一单（#11），再验注册登录、服务端担保台、管理后台（39 项）
 npm run selftest   # 单测 + E2E + #13 验收数值 + 红线扫描 → docs/自测记录.md
 ```
 
@@ -25,6 +26,45 @@ npm run selftest   # 单测 + E2E + #13 验收数值 + 红线扫描 → docs/自
 - **多机演示**：要让多部手机或多个标签页共享同一个校园，请用 `npm start`，然后打开 `demo.html`。
 - **切换身份**：每个标签页可以用 `?as=lin` 指定主人身份。
 - **现场演示**：打开 `guide.html`（演示导航）。左边按 #11→#16 列出每题「要做什么」、验收分值、红线、操作和讲解要点，右边的手机框会跳到对应页面；自带 5 分钟计时、「已演示」勾选和备用截图，键盘 ←/→ 切步骤、1–6 切题。
+
+## 数据库、账号与管理后台
+
+服务模式下所有数据存进 **SQLite**（`data/tuntun.db`，Node 自带 `node:sqlite`，不需要装数据库）。重启服务后，互助单、聊天消息、积分余额、账本、#13 担保台、账号和审计日志都还在。
+
+| 表 | 存什么 |
+|---|---|
+| `users` / `sessions` | 账号（scrypt 加盐哈希）、登录会话（只存令牌的 SHA-256） |
+| `threads` / `messages` / `asks` | A2A 互助单、每条协议消息（含模型改写后的话）、等主人决定的事 |
+| `ledger` / `balances` | 积分账本（只追加；约束保证单笔 0–50 积分、种类只能是冻结/放款/退回）和余额（不能为负） |
+| `escrow_state` | #13 担保结算台快照（服务端与浏览器共用同一份 `Escrow.apply` 记账） |
+| `audit_log` / `ai_calls` / `settings` | 后台操作审计、模型调用统计（不含内容和密钥）、系统设置 |
+
+引擎仍在内存里运行，每次状态变化后 60 毫秒内**在一个事务里**写进数据库，只写有变化的行；退出时（Ctrl+C / `docker stop`）先写盘再关。
+
+**账号**
+- 小程序「我的 → 登录 / 注册」：注册只要昵称、账号、密码、楼栋（虚构校园）和豚豚性格。昵称里不能带手机号、微信号或宿舍号。注册即开户，得 100 积分（虚拟）。
+- 注册同学的豚豚**只有本人能操作和查看**。服务端按登录会话校验每一条指令和每一条状态推送，别人的页面冒充会被拒绝（401 / 403）。注册同学也从不被「模拟主人」代答：要 TA 决定的事会一直等 TA 本人。
+- 演示账号：24 位虚构同学的初始密码是 `tuntun2026`；管理员账号 `admin`，演示环境的初始密码是 `tuntun-admin-2026`。两者都只在第一次建库时写入，可以用 `TUNTUN_DEMO_PASSWORD` / `TUNTUN_ADMIN_PASSWORD` 改掉。登录页还有「演示快速进入」，免密码进入虚构同学的身份。
+
+**管理后台 `/admin.html`**（只有管理员账号能登录，所有写操作记审计日志）
+- 总览：用户、在线人数、进行中和待复核的单、账本对账、模型成功率。
+- 用户：搜索和筛选；详情里有余额、信用分明细、相关互助单、流水和登录会话。可以停用账号（立即下线，豚豚不再发单接单）、恢复、重设密码。
+- 互助单：完整 A2A 消息时间线，每条都过协议校验。可以人工复核争议（放款 / 退回），也可以平台介入（取消、退回、放款）。处理说明会以豚豚消息发给双方。
+- 账本：流水、余额，以及「总积分 = 开户积分 × 人数」对账。
+- 各题专页：#13 担保台裁决，#14 刷分线索（可直接停用相关账号），#12 拦截和拒答记录。
+- 模型：SAIG 配置（不含密钥）、限流器、后台改写队列、24 小时调用统计。
+- 审计日志，以及系统页：表与行数、迁移、模拟开关、一键备份、导出 JSON（不含密码哈希和会话）、重置（要输入 RESET）。
+
+**上线（不再是演示）**
+
+```bash
+TUNTUN_DEMO=0 TUNTUN_ADMIN_PASSWORD='换成强密码' TUNTUN_COOKIE_SECURE=1 npm start
+# 或 Docker：数据在卷里，密钥只走环境变量
+docker build -t tuntun . && docker run -d -p 8616:8616 -v tuntun-data:/app/data \
+  -e TUNTUN_DEMO=0 -e TUNTUN_ADMIN_PASSWORD='换成强密码' -e SAIG_API_KEY='…' tuntun
+```
+
+`TUNTUN_DEMO=0` 后，所有操作都要登录，每人只能操作自己的账号。以下全部关闭：免密演示入口、模拟别人发单、协议监视器、重置、小程序里的「人工复核（演示）」按钮（复核只能在后台做）。模型接口也要登录才能调用，防止额度被白嫖。没设管理员密码时拒绝启动。放在 HTTPS 反向代理后面时，再加 `TRUST_PROXY=1`，登录限流就会按真实来源 IP 计算。备份可以用 `npm run backup` 配合 cron，也可以在后台点「立即备份」。要恢复，就停掉服务，把备份文件拷成 `TUNTUN_DB` 指向的文件。
 
 ## 六道题入口
 
@@ -59,10 +99,14 @@ guide.html            演示导航：六道题依次演示（左侧步骤 + 右�
 src/core/             引擎：a2a  parse  world  privacy  escrow  credit  matching  persona  diary  store
 src/ui/               shell（路由/组件）  client（TT.hub：服务/单机两种模式）  pages/*（各题页面）
 src/styles/           tt.css 设计系统（来自 Figma 高保真原型） + app.css + pages/*.css
+admin.html            管理后台（src/admin/、src/styles/admin.css）
 server/               零依赖 Node 服务：静态托管 + /api/a2a/*（豚豚总线、SSE） + /api/ai/*（SAIG）
+  db/                 SQLite：迁移、事务、备份（index.js）；A2A 状态写穿持久化（hubstore.js）
+  auth.js app.js      账号、会话、登录限流；/api/auth/*、/api/escrow/*（#13 服务端记账）
+  admin.js            /api/admin/*（总览、用户、互助单复核与介入、账本、风控、安全、模型、审计、系统）
 prototype/            Figma 预览图 → 12 页高保真原型（screens.js），也已导入 Figma
 tests/                node --test 单测与服务集成测试
-scripts/              start.sh  e2e.mjs  shot.mjs  saig-smoke.js  pack.sh
+scripts/              start.sh  e2e.mjs  shot.mjs  saig-smoke.js  pack.sh  backup.js
 docs/NN-*/            每题的 README、现场演示（5 分钟）、专项报告
 screenshots/NN/       每题 5 张截图
 ```

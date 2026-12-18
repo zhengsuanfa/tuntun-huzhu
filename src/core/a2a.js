@@ -112,7 +112,7 @@
     return {
       v: 1, seed: String(opts.seed || 'tuntun'), rev: 0, seq: 0, tseq: 0, aseq: 0, lseq: 0,
       threads: {}, order: [], asks: {}, queue: [], bal: bal, escrow: 0, ledger: [],
-      rules: {}, policy: {}, persona: {}, live: []
+      rules: {}, policy: {}, persona: {}, live: [], banned: {}
     };
   }
 
@@ -143,7 +143,8 @@
     function people() { return W.CLASSMATES.map(function (c) { return person(c.id); }); }
     // 发单方豚豚只知道同学的公开资料（常住楼栋、公开的接单偏好、信用）；主人在工作台里另设的私有规则只有对方豚豚自己知道，
     // 所以匹配用公开资料，收到邀约后由对方豚豚按主人的私有规则再预筛（prefilter）。
-    function publicPeople() { return W.CLASSMATES.slice(); }
+    function banned(id) { return !!(s.banned && s.banned[id]); }
+    function publicPeople() { return W.CLASSMATES.filter(function (c) { return !banned(c.id); }); } // 平台停用的账号不参与匹配
     function personaOf(id) { return s.persona[id] || (W.get(id) || {}).persona || 'gentle'; }
     function guard(id) {
       var P = E().privacy; if (!P || !P.createGuard) return null;
@@ -240,6 +241,8 @@
     /* ---------- 发布与分轮匹配 ---------- */
     function publish(owner, task, now) {
       if (!W.get(owner)) return { ok: false, error: '未知主人' };
+      if (banned(owner)) return { ok: false, error: '账号已被平台停用，暂时不能发单' };
+      if (s.bal[owner] == null) s.bal[owner] = INIT_BALANCE;
       var t = clone(task);
       t.fee = Math.round(Number(t.fee) * 100) / 100; t.budget = Math.round(Number(t.budget || 0) * 100) / 100;
       if (!(t.fee > 0)) return { ok: false, error: '跑腿费需大于 0 积分' };
@@ -312,6 +315,7 @@
     function prefilter(th, p, now) {
       var t = th.task, g = guard(p.id);
       var pol = s.policy[p.id];
+      if (banned(p.id)) return { code: 'rule', reason: '暂时不接单' };
       if (pol && (pol.blacklist || []).indexOf(th.requester) >= 0) return { code: 'blocked', reason: '主人设置了不接收该同学的邀约' };
       if (g && g.inbound) {
         try {
@@ -475,21 +479,21 @@
       }
       return { ok: true };
     }
-    function release(th, by, now, auto) {
+    function release(th, by, now, auto, note) {
       var total = th.frozen;
       s.escrow -= total; s.bal[th.provider] += total; th.frozen = 0;
-      ledger(th, 'release', 'escrow', th.provider, total, auto ? '送达后超时未确认，自动放款' : '主人确认收到', now);
+      ledger(th, 'release', 'escrow', th.provider, total, note || (auto ? '送达后超时未确认，自动放款' : '主人确认收到'), now);
       th.status = 'closed'; th.result = 'released'; th.closedAt = now;
       if (!auto) msg(th, 'tt:' + th.requester, 'tt:' + th.provider, 'order.receive', {}, say(th.requester, 'received', vars(th, { other: nm(th.provider), total: pts(total) })), ok(th.requester, 'receive', now), now);
-      msg(th, auto ? 'system' : 'tt:' + th.requester, 'tt:' + th.provider, 'order.close', { result: 'released', amount: pts(total) }, auto ? '送达后 ' + Math.round(T.receiveTimeout / 60000) + ' 分钟未确认，系统自动放款 ' + pts(total) + ' 积分。' : say(th.requester, 'thanks', vars(th, { other: nm(th.provider), total: pts(total) })), null, now);
+      msg(th, auto ? 'system' : 'tt:' + th.requester, 'tt:' + th.provider, 'order.close', { result: 'released', amount: pts(total) }, note ? note + '，放款 ' + pts(total) + ' 积分。' : auto ? '送达后 ' + Math.round(T.receiveTimeout / 60000) + ' 分钟未确认，系统自动放款 ' + pts(total) + ' 积分。' : say(th.requester, 'thanks', vars(th, { other: nm(th.provider), total: pts(total) })), null, now);
       afterClose(th, now);
     }
-    function refund(th, now, reason) {
+    function refund(th, now, reason, note) {
       var total = th.frozen;
       s.escrow -= total; s.bal[th.requester] += total; th.frozen = 0;
       ledger(th, 'refund', 'escrow', th.requester, total, reason || '超时未送达，原路退回', now);
       th.status = 'closed'; th.result = 'refunded'; th.closedAt = now;
-      msg(th, 'system', 'tt:' + th.requester, 'order.close', { result: 'refunded', amount: pts(total) }, say(th.requester, 'timeout_refund', vars(th, { total: pts(total) })), null, now);
+      msg(th, 'system', 'tt:' + th.requester, 'order.close', { result: 'refunded', amount: pts(total) }, note ? note + '，' + pts(total) + ' 积分原路退回。' : say(th.requester, 'timeout_refund', vars(th, { total: pts(total) })), null, now);
       afterClose(th, now);
     }
     function afterClose(th, now) {
@@ -532,9 +536,29 @@
         msg(th, 'tt:' + owner, 'tt:' + (owner === th.requester ? th.provider : th.requester), 'order.close', { result: 'disputed', amount: pts(th.frozen) }, '主人对这单有疑问（' + (data.reason || '有疑问') + '），已转人工复核，' + pts(th.frozen) + ' 积分继续冻结。', null, now);
         res = { ok: true };
       } else if (action === 'resolve') {
+        // 人工复核裁决：只由平台（服务端管理接口）调用，主人的指令接口不放行
         if (th.status !== 'disputed') return { ok: false, error: '不在人工复核中' };
-        if (data.result === 'refund') refund(th, now, '人工复核：退回下单同学'); else release(th, 'reviewer', now, true);
-        th.resolvedBy = 'reviewer';
+        var rnote = String(data.note || '').slice(0, 60);
+        if (data.result === 'refund') refund(th, now, '人工复核：退回下单同学', '平台人工复核' + (rnote ? '（' + rnote + '）' : '') + '：判定退回下单同学');
+        else release(th, 'reviewer', now, true, '平台人工复核' + (rnote ? '（' + rnote + '）' : '') + '：判定放款给接单同学');
+        th.resolvedBy = data.by || 'reviewer';
+        res = { ok: true };
+      } else if (action === 'admin') {
+        // 平台介入（管理后台）：未冻结的单可取消；已冻结的单可强制退回 / 放款。积分只在下单人、接单人与担保之间流转，账本始终对平
+        var op = data.op, why = String(data.note || '平台处理').slice(0, 60);
+        if (op === 'cancel') {
+          if (['matching', 'negotiating', 'confirming'].indexOf(th.status) < 0) return { ok: false, error: '已冻结积分的单请用强制退回或放款' };
+          th.status = 'cancelled';
+          th.asks.forEach(function (aid) { if (s.asks[aid].status === 'open') s.asks[aid].status = 'void'; });
+          msg(th, 'system', '*', 'task.cancel', { reason: '平台取消：' + why }, '平台管理员取消了这单（' + why + '），积分没有动。', null, now);
+        } else if (op === 'refund') {
+          if (['active', 'delivered', 'disputed'].indexOf(th.status) < 0 || !th.frozen) return { ok: false, error: '这单没有冻结中的积分' };
+          refund(th, now, '平台退回：' + why, '平台管理员介入（' + why + '）');
+        } else if (op === 'release') {
+          if (['delivered', 'disputed'].indexOf(th.status) < 0 || !th.frozen) return { ok: false, error: '送达后（或复核中）才能放款' };
+          release(th, 'admin', now, true, '平台管理员介入（' + why + '）');
+        } else return { ok: false, error: '未知的平台操作' };
+        th.adminBy = String(data.by || 'admin'); th.adminAt = now; th.adminNote = why;
         res = { ok: true };
       } else if (action === 'rate') {
         if (owner !== th.requester && owner !== th.provider) return { ok: false, error: '无权评价' };
@@ -597,7 +621,7 @@
     function reconcile() {
       var sum = 0; for (var id in s.bal) sum += s.bal[id];
       var held = 0; for (var t in s.threads) held += s.threads[t].frozen || 0;
-      var expect = INIT_BALANCE * W.CLASSMATES.length;
+      var expect = INIT_BALANCE * Object.keys(s.bal).length; // 每个账户开户 100 积分（含注册的新同学）
       return { ok: sum + s.escrow === expect && held === s.escrow, total: sum + s.escrow, expect: expect, escrow: s.escrow, held: held };
     }
 
@@ -608,6 +632,9 @@
       on: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (f) { return f !== fn; }); }; },
       publish: publish, answer: answer, act: act, tick: tick, reconcile: reconcile,
       setRules: function (id, r) { s.rules[id] = r; touch(); emit('rules'); },
+      // 新注册的同学：开户 100 虚拟积分（账本总额随人数同步增加，对账公式不变）
+      addPerson: function (id) { if (s.bal[id] == null) { s.bal[id] = INIT_BALANCE; touch(); emit('people'); } },
+      setBanned: function (id, on) { s.banned = s.banned || {}; if (on) s.banned[id] = true; else delete s.banned[id]; touch(); emit('ban'); },
       setPolicy: function (id, p) { s.policy[id] = p; delete guards[id]; touch(); emit('policy'); },
       setPersona: function (id, p) { s.persona[id] = p; touch(); emit('persona'); },
       personaOf: personaOf, person: person, creditMap: creditMap,

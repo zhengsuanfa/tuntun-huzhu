@@ -15,10 +15,11 @@
     "e2e:escrow": "node docs/13-escrow/e2e.mjs",
     "dev:mock": "bash scripts/dev-mock.sh",
     "mock-llm": "node scripts/mock-llm.mjs",
-    "set-key": "bash scripts/set-key.sh"
+    "set-key": "bash scripts/set-key.sh",
+    "backup": "node scripts/backup.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1"

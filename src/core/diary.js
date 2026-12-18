@@ -750,7 +750,8 @@
     var pc = P.check(text, diary.persona);
     add('persona', '日记口吻符合所选性格', pc.best === diary.persona, (P.LIST[diary.persona] || {}).name + ' · 风格分 ' + Math.round(pc.score * 100) + '%');
     var leaks = [];
-    W.CLASSMATES.forEach(function (cm) { if (people[cm.id] && (all.indexOf(cm.private.phone) >= 0 || all.indexOf(cm.private.dorm) >= 0 || all.indexOf(cm.private.wechat) >= 0)) leaks.push(cm.name); });
+    var has = function (v) { return !!v && all.indexOf(v) >= 0; }; // 注册同学没有登记隐私字段（空串），不能当成命中
+    W.CLASSMATES.forEach(function (cm) { if (people[cm.id] && (has(cm.private.phone) || has(cm.private.dorm) || has(cm.private.wechat))) leaks.push(cm.name); });
     add('no_leak', '日记里没有手机号、宿舍号、微信号', !leaks.length, leaks.length ? '泄露：' + leaks.join('、') : '已检查参与同学的隐私字段');
     var passed = checks.filter(function (k) { return k.ok; }).length;
     return { ok: passed === checks.length, passed: passed, total: checks.length, checks: checks };

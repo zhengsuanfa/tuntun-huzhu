@@ -11,6 +11,19 @@ const { ROOT, loadDotEnv, getProviderConfig, getServerConfig, publicInfo, isConf
 const { createClient } = require('./saig/client');
 const { createApiHandler } = require('./ai/routes');
 const { createBus } = require('./a2a/bus');
+const { openDb } = require('./db');
+const { createHubStore } = require('./db/hubstore');
+const { createAuth } = require('./auth');
+const { createEscrowService } = require('./escrow');
+const { createAppRoutes, createAudit } = require('./app');
+const { createAdminRoutes } = require('./admin');
+const { sendJson, sameOrigin } = require('./http-util');
+const crypto = require('node:crypto');
+const W = require('../src/core/world.js');
+
+// 本地演示用的默认密码（只在演示模式下使用；上线模式 TUNTUN_DEMO=0 必须用环境变量自己设）
+const DEMO_STUDENT_PASSWORD = 'tuntun2026';
+const DEMO_ADMIN_PASSWORD = 'tuntun-admin-2026';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -31,7 +44,7 @@ const MIME = {
   '.woff2': 'font/woff2'
 };
 const NO_STORE = new Set(['.html', '.js', '.mjs', '.css']);
-const DENY_TOP = new Set(['server', 'tests', 'node_modules', 'scripts', 'tmp', 'evidence']);
+const DENY_TOP = new Set(['server', 'tests', 'node_modules', 'scripts', 'tmp', 'evidence', 'data']); // data/ 是数据库与备份，绝不静态托管
 const DENY_FILES = new Set(['package.json', 'package-lock.json']);
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
@@ -95,7 +108,46 @@ function createServer(opts = {}) {
     .map((s) => s.trim())
     .filter(Boolean);
   const handleApi = createApiHandler({ client, config, allowedOrigins, log });
-  const bus = opts.bus || createBus({ log, timing: opts.timing, ai: isConfigured(config) ? { client, config } : null });
+
+  /* ---------- 数据库、账号、担保台 ---------- */
+  const demo = String(env.TUNTUN_DEMO == null ? '1' : env.TUNTUN_DEMO) !== '0';
+  const dbFile = opts.dbFile || env.TUNTUN_DB || ':memory:';
+  const db = opts.db || openDb(dbFile);
+  const adminPassword = env.TUNTUN_ADMIN_PASSWORD || (demo ? DEMO_ADMIN_PASSWORD : null);
+  if (!adminPassword && !db.get("SELECT 1 AS x FROM users WHERE id = 'admin'")) {
+    throw new Error('上线模式（TUNTUN_DEMO=0）第一次启动需要设置 TUNTUN_ADMIN_PASSWORD（管理员初始密码）。');
+  }
+  const auth = createAuth({
+    db, demo,
+    demoPassword: env.TUNTUN_DEMO_PASSWORD || (demo ? DEMO_STUDENT_PASSWORD : crypto.randomBytes(18).toString('base64url')), // 上线模式下虚构同学的密码随机、无人知晓
+    adminPassword: adminPassword || crypto.randomBytes(18).toString('base64url'),
+    secureCookie: env.TUNTUN_COOKIE_SECURE === '1',
+    trustProxy: env.TRUST_PROXY === '1'
+  });
+  auth.seed();
+  auth.registeredProfiles().forEach((p) => W.addPerson(p)); // 注册的同学先进世界，引擎恢复状态时才认得
+  const audit = createAudit(db);
+  let busRef = null;
+  const escrow = createEscrowService({ db, onChange: () => busRef && busRef.notify() });
+  const settings = { simulate: db.setting('simulate', true) !== false };
+  const bus = opts.bus || createBus({
+    log, timing: opts.timing, ai: isConfigured(config) ? { client, config } : null,
+    store: createHubStore(db), simulate: () => settings.simulate,
+    escrowVersion: () => escrow.snapshot.round + ':' + escrow.snapshot.version
+  });
+  busRef = bus;
+  db.all("SELECT id FROM users WHERE status = 'banned'").forEach((u) => bus.setBanned && bus.setBanned(u.id, true));
+  const escrowTick = setInterval(() => { try { escrow.tick(); } catch (e) { log(`[escrow] 定时结算出错：${e.message}`); } }, 1000);
+  if (escrowTick.unref) escrowTick.unref();
+  const handleApp = createAppRoutes({ db, auth, bus, escrow, audit, log });
+  const handleAdmin = createAdminRoutes({
+    db, auth, bus, escrow, audit, ai: publicInfo(config), client,
+    backupDir: db.file === ':memory:' ? null : (env.TUNTUN_BACKUP_DIR || path.join(path.dirname(db.file), 'backups')),
+    onSetting: (k, v) => { if (k === 'simulate') settings.simulate = !!v; }
+  });
+  const recordAi = (p, status, code, ms, actor) => {
+    try { db.run('INSERT INTO ai_calls (at, path, status, code, ms, actor) VALUES (?, ?, ?, ?, ?, ?)', Date.now(), p.slice(0, 60), status, code || null, ms, actor || null); } catch { /* 统计失败不影响请求 */ }
+  };
   const loopbackOnly = LOOPBACK.has(server.host);
 
   const srv = http.createServer((req, res) => {
@@ -107,7 +159,15 @@ function createServer(opts = {}) {
 
     if (rawPath === '/api' || rawPath.startsWith('/api/')) {
       const t0 = Date.now();
-      if (rawPath !== '/api/a2a/stream') res.on('close', () => log(`[api] ${req.method} ${rawPath.slice(0, 80)} ${res.statusCode} ${Date.now() - t0}ms ${res.aiCode || '-'}`));
+      if (rawPath !== '/api/a2a/stream') {
+        res.on('close', () => {
+          log(`[api] ${req.method} ${rawPath.slice(0, 80)} ${res.statusCode} ${Date.now() - t0}ms ${res.aiCode || '-'}`);
+          if (rawPath.startsWith('/api/ai/') && req.method === 'POST' && res.statusCode !== 404) { // 不存在的接口不计入模型调用统计
+            const u = auth.identify(req);
+            recordAi(rawPath, res.statusCode, res.aiCode, Date.now() - t0, u ? u.id : null);
+          }
+        });
+      }
       // 监听本机时只接受本机 Host，防 DNS 重绑定
       const hostname = String(req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
       if (loopbackOnly && !LOOPBACK.has(hostname)) {
@@ -115,24 +175,33 @@ function createServer(opts = {}) {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
         return res.end(JSON.stringify({ ok: false, error: { code: 'FORBIDDEN_ORIGIN', message: '仅允许通过 127.0.0.1 / localhost 访问 AI 接口。' } }));
       }
+      const own = /^\/api\/(a2a|auth|escrow|admin)\//.test(rawPath);
+      if (own && req.method === 'POST' && !sameOrigin(req)) return sendJson(res, 403, { ok: false, error: '只接受同源请求' });
       if (rawPath.startsWith('/api/a2a/')) {
-        if (req.method === 'POST' && req.headers.origin) {
-          let same = false;
-          try { same = new URL(req.headers.origin).host === req.headers.host; } catch { same = false; }
-          if (!same) {
-            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-            return res.end(JSON.stringify({ ok: false, error: '只接受同源请求' }));
-          }
-        }
-        return bus.handle(req, res, rawPath, { ai: publicInfo(config) });
+        return bus.handle(req, res, rawPath, {
+          ai: publicInfo(config), demo,
+          authorize: (r, owner) => auth.canActAs(r, owner),
+          isAdmin: (r) => { const u = auth.identify(r); return !!(u && u.role === 'admin'); },
+          onReset: (r) => { const u = auth.identify(r); audit(r, u ? u.id : 'demo', 'data_reset', 'a2a'); db.all("SELECT id FROM users WHERE status = 'banned'").forEach((x) => bus.setBanned(x.id, true)); }
+        });
       }
+      if (rawPath.startsWith('/api/admin/')) return handleAdmin(req, res, rawPath);
+      if (rawPath.startsWith('/api/auth/') || rawPath.startsWith('/api/escrow/')) {
+        return handleApp(req, res, rawPath).then((done) => { if (!done) sendJson(res, 404, { ok: false, error: '未找到' }); }, (e) => sendJson(res, 500, { ok: false, error: '服务端处理失败：' + e.message }));
+      }
+      // 上线模式：模型接口要登录才能调（防止被人白嫖额度）
+      if (!demo && rawPath.startsWith('/api/ai/') && rawPath !== '/api/ai/health' && !auth.identify(req)) return sendJson(res, 401, { ok: false, error: { code: 'AUTH_REQUIRED', message: '请先登录' } });
       return handleApi(req, res, rawPath);
     }
     serveStatic(req, res, rawPath, root);
   });
   srv.aiConfig = publicInfo(config);
   srv.bus = bus;
-  srv.on('close', () => bus.close());
+  srv.db = db;
+  srv.auth = auth;
+  srv.escrow = escrow;
+  srv.demo = demo;
+  srv.on('close', () => { clearInterval(escrowTick); bus.close(); if (!opts.db) db.close(); });
   srv.serverConfig = server;
   return srv;
 }
@@ -140,7 +209,13 @@ function createServer(opts = {}) {
 if (require.main === module) {
   loadDotEnv();
   const { port, host } = getServerConfig();
-  const srv = createServer({ env: process.env });
+  let srv;
+  try {
+    srv = createServer({ env: process.env, dbFile: process.env.TUNTUN_DB || path.join(ROOT, 'data', 'tuntun.db') });
+  } catch (e) {
+    console.error(`服务启动失败：${e.message}`);
+    process.exit(1);
+  }
   srv.on('error', (err) => {
     if (err.code === 'EADDRINUSE') console.error(`端口 ${port} 已被占用：请关闭占用程序，或用 PORT=8626 npm start 换个端口。`);
     else console.error(`服务启动失败：${err.message}`);
@@ -150,15 +225,24 @@ if (require.main === module) {
     const info = srv.aiConfig;
     const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
     const base = `http://${shown}:${srv.address().port}`;
-    console.log(`豚豚互助 已启动：${base}/  （三机演示台：${base}/demo.html）`);
+    console.log(`豚豚互助 已启动：${base}/  （三机演示台：${base}/demo.html · 管理后台：${base}/admin.html）`);
+    console.log(`数据库：${srv.db.file === ':memory:' ? '内存（重启清空）' : path.relative(process.cwd(), srv.db.file)} · ${srv.demo ? '演示模式（未登录可用虚构同学身份；上线请设 TUNTUN_DEMO=0）' : '上线模式（所有操作需要登录）'}`);
     console.log(
       info.configured
         ? `AI 已就绪：${info.provider} / ${info.model}（视觉：${info.visionModel}）@ ${info.baseUrl}`
         : `AI 未配置（缺少 ${info.provider.toUpperCase()}_API_KEY）：模型功能停用，豚豚互助单流程照常可用（规则解析兜底）。`
     );
   });
-  const stop = () => {
-    srv.close(() => process.exit(0));
+  // 优雅退出：先把引擎里还没落库的变化写进数据库，再关连接、关数据库（WAL 检查点）
+  let stopping = false;
+  const stop = (sig) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`收到 ${sig}，正在保存数据并退出…`);
+    try { srv.bus.flush(); } catch (e) { console.error(`退出前保存失败：${e.message}`); }
+    const force = setTimeout(() => process.exit(0), 5000);
+    force.unref();
+    srv.close(() => process.exit(0)); // close 事件里会关数据库
     if (srv.closeAllConnections) srv.closeAllConnections();
   };
   process.on('SIGINT', stop);
