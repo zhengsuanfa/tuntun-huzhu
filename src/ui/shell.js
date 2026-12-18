@@ -21,6 +21,7 @@
   var pageState = {};
   var current = null;
   var $ = function (id) { return document.getElementById(id); };
+  var MO = window.TTMotion || { on: function () { return false; }, morph: function (el, h) { el.innerHTML = h; return []; }, play: function () {}, enter: function () {}, count: function () {}, seg: function () {}, burst: function () {} };
 
   var IMG = {
     'tt-wave': [162, 113], 'tt-hello': [156, 108], 'tt-chat': [64, 56], 'tt-parcel': [182, 131], 'tt-star': [148, 126],
@@ -110,7 +111,7 @@
       function close(v) {
         if (!wrap.parentNode) return;
         wrap.classList.add('sheet-wrap--out');
-        setTimeout(function () { wrap.remove(); }, 180);
+        setTimeout(function () { wrap.remove(); }, MO.on() ? 260 : 0);
         sheetStack.pop();
         if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (e) {}
         resolve(v);
@@ -124,6 +125,7 @@
         close(v);
       });
       if (opts.mount) opts.mount(wrap, close);
+      MO.seg(wrap);
       requestAnimationFrame(function () { wrap.classList.add('sheet-wrap--in'); var f = wrap.querySelector('[autofocus],input,textarea,select,.sheet__acts .btn'); if (f) f.focus(); });
     });
   }
@@ -141,6 +143,21 @@
     }).join('');
   }
   function path() { var h = location.hash.replace(/^#/, ''); return h || '/campus'; }
+  // 切换方向：点返回 / 回到上一页 → pop（从左滑入）；底部标签之间 → tab（上浮）；其余 → push（从右滑入）
+  var trail = [], navDir = null, lastTab = null;
+  function direction(p, tab) {
+    var dir;
+    if (navDir) { dir = navDir; navDir = null; }
+    else if (!trail.length || (tab != null && lastTab != null)) dir = 'tab';
+    else if (trail.length > 1 && trail[trail.length - 2] === p) dir = 'pop';
+    else dir = 'push';
+    if (dir === 'tab') trail = [p];
+    else if (dir === 'pop') { var i = trail.lastIndexOf(p); trail = i >= 0 ? trail.slice(0, i + 1) : [p]; }
+    else if (trail[trail.length - 1] !== p) trail.push(p);
+    if (trail.length > 30) trail = trail.slice(-30);
+    lastTab = tab;
+    return dir;
+  }
   function go(p) { if (('#' + p) === location.hash) render(); else location.hash = p; }
 
   var ctx = {
@@ -178,22 +195,31 @@
     current = pg;
     var out;
     try { out = pg.render(ctx, m) || {}; } catch (err) { console.error(err); out = { title: '出错了', html: '<div class="card card--pad">页面渲染失败：' + esc(err.message) + '</div>', back: '/campus' }; }
-    $('navTitle').textContent = out.title || '豚豚';
+    var title = $('navTitle'), newTitle = out.title || '豚豚';
+    if (title.textContent !== newTitle) { title.textContent = newTitle; MO.play(title, 'mx-title'); }
     document.title = (out.title || '豚豚') + ' · 豚豚互助';
     var back = $('navBack'); back.hidden = false; back.style.visibility = out.back ? 'visible' : 'hidden'; back.tabIndex = out.back ? 0 : -1; back.setAttribute('aria-hidden', out.back ? 'false' : 'true'); back.setAttribute('data-back', out.back || '');
     $('app').classList.toggle('has-tag', out.tag !== false);
-    $('view').innerHTML = out.html || '';
-    var bar = $('actions'); bar.innerHTML = out.bar || ''; bar.hidden = !out.bar;
-    var tb = $('tabbar'); tb.hidden = out.tab == null; if (out.tab != null) tb.innerHTML = tabbar(out.tab);
+    // 同一页面重绘：只改变化的节点（过渡动画才播得出来，输入与滚动不被打断）；换页面：整块换掉并播入场
+    var view = $('view');
+    if (same) MO.morph(view, out.html || '');
+    else { view.innerHTML = out.html || ''; MO.enter(view, direction(p, out.tab)); }
+    var bar = $('actions'), hadBar = !bar.hidden; MO.morph(bar, out.bar || ''); bar.hidden = !out.bar;
+    if (out.bar && (!same || !hadBar)) MO.play(bar, 'mx-bar');
+    var tb = $('tabbar'); tb.hidden = out.tab == null; if (out.tab != null) { tb.style.setProperty('--tab', out.tab); MO.morph(tb, tabbar(out.tab)); }
     if (same) {
       Object.keys(keep).forEach(function (id) {
         var el = document.getElementById(id); if (!el) return;
-        if (el.type === 'checkbox' || el.type === 'radio') el.checked = keep[id]; else if (el.getAttribute('data-keep') !== 'no') el.value = keep[id];
+        if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== keep[id]) el.checked = keep[id]; }
+        else if (el.getAttribute('data-keep') !== 'no' && el.value !== keep[id]) el.value = keep[id];
       });
-      if (focusId) { var f = document.getElementById(focusId); if (f) { f.focus(); try { f.setSelectionRange(selS, selE); } catch (e) {} } }
+      // 焦点还在原来的输入框上（重绘保留了它）就不再动，免得打断中文输入法
+      if (focusId) { var f = document.getElementById(focusId); if (f && document.activeElement !== f) { f.focus(); try { f.setSelectionRange(selS, selE); } catch (e) {} } }
     }
     body.scrollTop = out.scrollBottom && (!same || nearBottom) ? body.scrollHeight : top;
     if (pg.mount) try { pg.mount(ctx, m); } catch (err) { console.error(err); }
+    MO.seg(view); MO.seg(bar);
+    MO.count(view, !same);
   }
   // 数据变化时：当前页面声明 live 才重绘；底部弹层打开时延后
   var pendingRefresh = false;
@@ -207,10 +233,12 @@
   TT.render = render;
   TT.page = function (def) { pages.push(def); };
   TT.go = go;
+  TT.motion = MO;
+  ctx.motion = MO;
 
   function findAct(e) { return e.target.closest('[data-act]'); }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest('#navBack'); if (b) { var t = b.getAttribute('data-back'); if (t) go(t); else history.back(); return; }
+    var b = e.target.closest('#navBack'); if (b) { navDir = 'pop'; var t = b.getAttribute('data-back'); if (t) go(t); else history.back(); return; }
     if (e.target.closest('#menuBtn')) { TT.openMenu && TT.openMenu(); return; }
     if (e.target.closest('#homeBtn')) { go('/campus'); return; }
     var a = findAct(e); if (!a || !current) return;

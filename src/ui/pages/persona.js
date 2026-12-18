@@ -56,13 +56,16 @@
     }).join('') + '</div>';
   }
 
+  // 段落内容的短指纹（只用来让重绘认出「这段换了」）
+  function textKey(s) { var h = 0; s = String(s || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+
   /* ================= /persona ================= */
   var SCALE = { gentle: 0.56, lively: 0.62, calm: 0.72 };
   function pickHtml(ctx) {
     var cur = current(ctx), c = P.LIST[cur];
     var h = '<section class="hero ps-hero"><h1 class="hero__title">给豚豚选个性格</h1>' +
       '<div class="hero__sub">替你和同学的豚豚沟通、<br>写豚豚日记，都用这个口吻。</div>' +
-      '<div class="hero__art">' + ctx.img(c.img, 0.82) + '</div></section>';
+      '<div class="hero__art" data-mid="art-' + cur + '">' + ctx.img(c.img, 0.82) + '</div></section>';   // 换性格时插画作为新节点弹出
     h += seg(ctx, '');
     h += '<div class="ps-cards">' + P.IDS.map(function (id) {
       var p = P.LIST[id], on = id === cur;
@@ -356,10 +359,10 @@
       h += '<div class="ps-now card card--pad">' + ctx.img(cur.img, 0.34) + '<div><b>现在的豚豚：' + ctx.esc(cur.name) + '</b><div class="ps-now__sub">新日记会用这个口吻来写</div></div>' +
         '<button class="btn btn--outline btn--sm" data-act="go" data-to="/persona">换性格</button></div>';
       h += '<h2 class="sec-title ps-h2">' + ctx.icon('book') + '我的日记<small>' + a.mine.length + ' 篇</small></h2>';
-      h += a.mine.length ? '<div class="ps-dlist">' + a.mine.map(function (d) { return diaryCard(ctx, d, false); }).join('') + '</div>'
+      h += a.mine.length ? '<div class="ps-dlist" data-stagger>' + a.mine.map(function (d) { return diaryCard(ctx, d, false); }).join('') + '</div>'
         : '<div class="card card--pad ps-empty">' + ctx.img('tt-peek', 0.6) + '<div><b>还没有自己的日记</b><p>在「豚豚」里发一张互助单，完成或撤回后，豚豚会自动写一篇。</p></div></div>';
       h += '<h2 class="sec-title ps-h2">' + ctx.icon('sparkle') + '示例日记<small>3 种性格各一篇</small></h2>';
-      h += '<div class="ps-dlist">' + a.demo.map(function (d) { return diaryCard(ctx, d, true); }).join('') + '</div>';
+      h += '<div class="ps-dlist" data-stagger>' + a.demo.map(function (d) { return diaryCard(ctx, d, true); }).join('') + '</div>';
       h += '<p class="foot-note">日记里的同学都是虚构示例 · 金额均为虚拟积分</p></div>';
       return { title: '豚豚日记', back: '/me', tab: null, html: h };
     }
@@ -483,7 +486,7 @@
         '<div class="ps-head__meta"><span class="ps-dcard__date">' + ctx.icon('calendar') + ctx.esc(d.dateText || d.date) + '</span>' + (hit.demo ? '<span class="badge badge--gray">示例</span>' : '') + '</div>' +
         '<h1 class="ps-head__title">' + ctx.esc(d.title) + '</h1>' +
         '<div class="ps-head__tags">' + pbadge(ctx, d.persona, '的豚豚') + '<span class="badge badge--soft">心情 · ' + ctx.esc(d.mood) + '</span></div>' +
-        '<span class="ps-head__art">' + ctx.img(meta.img, d.persona === 'calm' ? 0.62 : 0.5) + '</span></section>';
+        '<span class="ps-head__art" data-mid="hart-' + d.persona + '">' + ctx.img(meta.img, d.persona === 'calm' ? 0.62 : 0.5) + '</span></section>';
       if (base.messages && base.messages.length) {
         h += '<div class="ps-rew"><span>换个性格重写：</span><div class="seg seg--pill">' + P.IDS.map(function (id) {
           return '<button class="' + (id === d.persona ? 'on' : '') + '" data-act="ps:rewrite" data-id="' + id + '">' + ctx.esc(P.LIST[id].short) + '</button>';
@@ -491,7 +494,8 @@
       }
       h += factsStrip(ctx, d);
       if (hasMsgs(base) && (aiOn() || isSaig(d))) h += aiBar(ctx, base, d);
-      h += '<section class="card card--pad ps-body">' + d.paragraphs.map(function (s) { return '<p>' + ctx.esc(s) + '</p>'; }).join('') +
+      // 段落按内容识别：重写（换性格 / SAIG 重写）后新段落依次浮现，没变的段落不动
+      h += '<section class="card card--pad ps-body">' + d.paragraphs.map(function (s, i) { return '<p data-mid="p' + i + '-' + textKey(s) + '">' + ctx.esc(s) + '</p>'; }).join('') +
         '<div class="ps-sign">—— ' + ctx.esc(nm(d.viewer)) + '的豚豚（' + ctx.esc(meta.name) + '）' + ctx.aiTag(isSaig(d) ? d.source : 'rule') + '</div></section>';
       h += '<section class="card card--pad ps-sec"><h2 class="sec-title">' + ctx.icon('clipboard') + '关键事实</h2>' + moreFacts(ctx, d) + '</section>';
       h += '<section class="card card--pad ps-sec"><h2 class="sec-title">' + ctx.icon('clock') + '时间线<small>' + (d.timeline || []).length + ' 个节点</small></h2>' + timelineHtml(ctx, d) + '</section>';
@@ -552,6 +556,9 @@
     },
     mount: function (ctx, mm) {
       var det = document.querySelector('.ps-verify');
+      // 重绘会保留这个节点（外壳按差异更新），监听只挂一次
+      if (det && !det._ttBound) det._ttBound = true;
+      else det = null;
       if (det) det.addEventListener('toggle', function () {
         var m = /^\/diary\/([\w-]+)$/.exec(location.hash.replace(/^#/, ''));
         ctx.state.open = det.open && m ? m[1] : null;

@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>技术架构 · 豚豚互助</title>
   <link rel="icon" type="image/png" href="assets/img/tt-avatar.png">
+  <script>
+    /* 动效开关：自动化测试（navigator.webdriver）默认关闭，保证断言与截图稳定；?motion=on 强制打开，?motion=off 关闭 */
+    (function () { var q = location.search; if (/[?&]motion=off\b/.test(q) || (navigator.webdriver && !/[?&]motion=on\b/.test(q))) document.documentElement.classList.add('m-off'); })();
+  </script>
   <style>
     /* 设计令牌与小程序一致（取自 src/styles/tt.css）；这里不引用 tt.css，避免它的全局类名影响本页 */
     :root {
@@ -16,6 +20,9 @@
       --r-card: 16px;
       --bg: linear-gradient(180deg, #DDE8FD 0%, #E3ECFE 38%, #EAF1FE 70%, #EEF3FE 100%);
       --font: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+      /* 动效令牌：与小程序一致 */
+      --m-ease-out: cubic-bezier(.22, 1, .36, 1); --m-ease-spring: cubic-bezier(.34, 1.56, .64, 1); --m-ease-in: cubic-bezier(.4, 0, 1, 1);
+      --m-fast: 140ms; --m-base: 240ms; --m-slow: 420ms;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; }
@@ -59,7 +66,7 @@
     /* ---------- 目录 ---------- */
     .toc { position: sticky; top: 0; z-index: 5; margin: 0 -28px; padding: 10px 28px; background: rgba(226, 236, 254, .82); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(255,255,255,.8); display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
     .toc::-webkit-scrollbar { display: none; }
-    .toc a { flex: none; padding: 6px 14px; border-radius: 16px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+    .toc a { flex: none; padding: 6px 14px; border-radius: 16px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); transition: background-color var(--m-base) var(--m-ease-out), color var(--m-base) var(--m-ease-out), box-shadow var(--m-base) var(--m-ease-out); }
     .toc a:hover { background: rgba(255,255,255,.75); text-decoration: none; }
     .toc a.on { background: #fff; color: var(--blue-ink); box-shadow: var(--shadow); }
 
@@ -186,6 +193,31 @@
     .test span { font-size: 12.5px; color: var(--ink-2); }
     .test small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
     footer { margin-top: 40px; text-align: center; font-size: 12.5px; color: var(--ink-3); }
+
+    /* ---------- 动效（轻量）：章节滚动到眼前时上浮出现，小卡片悬停微微上浮 ----------
+       rv-wait 只由 JS 加在「打开页面时还在屏幕下方」的块上，滚到时换成 rv-in 播一次；
+       动效关闭、减弱动态效果、打印时都不会留下看不见的内容。 */
+    @keyframes aRise { from { opacity: 0; transform: translateY(12px); } }
+    .rv-wait { opacity: 0; transform: translateY(12px); }
+    .rv-in { animation: aRise .52s var(--m-ease-out) backwards; }
+    .kpi, .box, .step, .ep, .test, .note-c, .mod, .tbl, .outcome { transition: transform var(--m-base) var(--m-ease-out), box-shadow var(--m-base) var(--m-ease-out); }
+    @media (hover: hover) {
+      .kpi:hover, .box:hover, .step:hover, .ep:hover, .test:hover, .note-c:hover, .tbl:hover, .outcome:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(70, 110, 190, .14), 0 1px 2px rgba(70, 110, 190, .06); }
+      .mod:hover { transform: translateX(2px); }
+    }
+    .pill { transition: background-color var(--m-fast), transform var(--m-fast) var(--m-ease-out); }
+    .pill:active { transform: scale(.97); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition-duration: .001ms !important; }
+      .rv-wait { opacity: 1; transform: none; }
+      .pill:active, .kpi:hover, .box:hover, .step:hover, .ep:hover, .test:hover, .note-c:hover, .tbl:hover, .outcome:hover, .mod:hover { transform: none; }
+    }
+    @media print {
+      .rv-wait, .rv-in { opacity: 1 !important; transform: none !important; animation: none !important; }
+    }
+    /* 动效总开关（自动化测试 / ?motion=off）：全部不播 */
+    html.m-off *, html.m-off *::before, html.m-off *::after { animation: none !important; transition: none !important; }
+    html.m-off .rv-wait { opacity: 1; transform: none; }
 
     @media (max-width: 1080px) {
       .arch { grid-template-columns: 1fr; }
@@ -642,6 +674,69 @@ docker run -d -p 8616:8616 \
   }
   window.addEventListener('scroll', on, { passive: true });
   on();
+})();
+
+/* 动效（轻量）：首屏内容依次上浮、指标数字从 0 滚到当前值；屏幕下方的章节滚到眼前时再上浮出现 */
+(function () {
+  'use strict';
+  var html = document.documentElement;
+  var RM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  if (html.classList.contains('m-off') || (RM && RM.matches) || !('IntersectionObserver' in window)) return;
+  var wrap = document.querySelector('.wrap');
+  // 要动的块：页头、标签、指标卡（逐个）、一句话架构，以及每个章节的标题和直接子块（网格展开一层）
+  var blocks = [];
+  Array.prototype.forEach.call(wrap.children, function (el) {
+    if (el.matches('.toc, footer, script')) return;
+    if (el.matches('.kpis')) { blocks.push.apply(blocks, el.children); return; }
+    if (el.tagName !== 'SECTION') { blocks.push(el); return; }
+    Array.prototype.forEach.call(el.children, function (c) {
+      if (c.matches('.arch, .deploy, .notes')) blocks.push.apply(blocks, c.children); else blocks.push(c);
+    });
+  });
+  function rise(el, delay) {
+    el.classList.remove('rv-wait');
+    el.style.animationDelay = delay ? delay + 'ms' : '';
+    el.classList.add('rv-in');
+    el.addEventListener('animationend', function done(e) {
+      if (e.target !== el) return;
+      el.classList.remove('rv-in'); el.style.animationDelay = '';
+      el.removeEventListener('animationend', done);
+    });
+  }
+  var vh = window.innerHeight, first = 0;
+  var io = new IntersectionObserver(function (entries) {
+    var hit = entries.filter(function (e) { return e.isIntersecting; }).map(function (e) { return e.target; });
+    hit.sort(function (a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+    hit.forEach(function (el, i) { io.unobserve(el); rise(el, Math.min(i, 8) * 50); });
+  }, { rootMargin: '0px 0px -6% 0px' });
+  blocks.forEach(function (el) {
+    if (el.getBoundingClientRect().top < vh) rise(el, Math.min(first++, 8) * 50); // 首屏：直接依次上浮
+    else { el.classList.add('rv-wait'); io.observe(el); }                          // 屏幕下方：滚到时再出现
+  });
+  // 打印前全部显示
+  window.addEventListener('beforeprint', function () {
+    blocks.forEach(function (el) { io.unobserve(el); el.classList.remove('rv-wait', 'rv-in'); });
+  });
+  // 指标数字从 0 滚到当前值（结束时恢复原文，一字不差）
+  var nums = Array.prototype.slice.call(document.querySelectorAll('.kpis .kpi b')).map(function (b, i) {
+    var orig = b.textContent, n = parseInt(orig, 10);
+    return String(n) === orig && n > 0 ? { el: b, orig: orig, n: n, delay: 80 + i * 50 } : null;
+  }).filter(Boolean);
+  if (!nums.length) return;
+  nums.forEach(function (x) { x.el.textContent = '0'; });
+  var t0 = 0;
+  requestAnimationFrame(function frame(now) {
+    if (!t0) t0 = now;
+    var live = false;
+    nums.forEach(function (x) {
+      if (x.done) return;
+      var p = (now - t0 - x.delay) / 700;
+      if (p >= 1) { x.el.textContent = x.orig; x.done = true; return; }
+      live = true;
+      if (p > 0) x.el.textContent = String(Math.round(x.n * (1 - Math.pow(1 - p, 3))));
+    });
+    if (live) requestAnimationFrame(frame);
+  });
 })();
 </script>
 </body>

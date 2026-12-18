@@ -255,10 +255,10 @@
     var tags = x.tags.slice(0, 3).map(function (t) { return tagHtml(ctx, t); }).join('');
     var badge = x.accepted ? (x.chosen ? '<span class="badge badge--green">' + ctx.icon('check', 'mini') + '接单</span>' : '<span class="badge badge--soft">也愿意</span>') : '<span class="badge badge--gray">婉拒</span>';
     var s = Math.round(x.score);
-    return '<div class="card ml-cand' + (x.chosen ? ' ml-cand--win' : '') + '">' +
+    return '<div class="card ml-cand' + (x.chosen ? ' ml-cand--win' : '') + '" data-mid="c-' + x.id + '">' +
       '<div class="ml-cand__top">' + ctx.av(x.id, 46) +
       '<div class="ml-cand__main"><div class="ml-cand__name"><b>' + E(ctx, x.name) + '</b><span>' + E(ctx, x.building) + '</span></div><div class="ml-tags">' + tags + '</div></div>' +
-      '<div class="ml-score"><b>' + s + '</b><small>综合分</small><span class="bar"><i style="width:' + s + '%"></i></span></div></div>' +
+      '<div class="ml-score"><b data-count>' + s + '</b><small>综合分</small><span class="bar"><i style="width:' + s + '%"></i></span></div></div>' +
       '<div class="ml-why">' + ctx.icon('route', 'mini') + '<span>' + E(ctx, aiText(e, x) || x.why) + '</span>' + reasonTag(ctx, e, x) + '</div>' +
       (aiText(e, x) ? '<div class="ml-basis">依据：' + E(ctx, x.why) + '</div>' : '') +
       '<div class="ml-reply ml-reply--' + (x.accepted ? 'ok' : 'no') + '">' + badge + '<span class="ml-reply__t">' + E(ctx, x.reason.replace(/（接单概率 \d+%）$/, '')) + '</span><em>接单概率 ' + Math.round(x.chance * 100) + '%</em></div></div>';
@@ -339,20 +339,21 @@
       var a = asked[x.id], b = bandOf(x);
       var st = a ? (a.chosen ? '<span class="badge badge--green">第 ' + a.round + ' 轮 · 接单</span>' : '<span class="badge badge--gray">第 ' + a.round + ' 轮 · ' + (a.ok ? '也愿意' : '婉拒') + '</span>')
         : '<span class="ml-band">' + (b < M.RADII.length - 1 ? M.RADII[b] + ' 米内' : '全校') + '</span>';
-      return '<div class="ml-rrow"><span class="ml-rno">' + (i + 1) + '</span>' + ctx.av(x.id, 36) +
+      return '<div class="ml-rrow" data-mid="r-' + x.id + '"><span class="ml-rno">' + (i + 1) + '</span>' + ctx.av(x.id, 36) +
         '<div class="ml-rmain"><div class="ml-rname"><b>' + E(ctx, x.name) + '</b>' + st + '</div>' +
         '<div class="ml-rwhy">' + E(ctx, aiText(ae, x) || x.why) + ' ' + reasonTag(ctx, ae, x) + '</div>' + partsHtml(ctx, x) + '</div>' +
-        '<div class="ml-rscore"><b>' + x.score.toFixed(1) + '</b><small>' + Math.round(x.chance * 100) + '%</small></div></div>';
+        '<div class="ml-rscore"><b data-count>' + x.score.toFixed(1) + '</b><small>' + Math.round(x.chance * 100) + '%</small></div></div>';
     }).join('');
     var badRows = bad.map(function (x) {
-      return '<div class="ml-srow">' + ctx.av(x.id, 30) + '<div class="ml-smain"><div class="ml-sname"><b>' + E(ctx, x.name) + '</b><span>离' + E(ctx, pname(req.pickup)) + ' ' + x.dist.approach + ' 米</span></div>' +
+      return '<div class="ml-srow" data-mid="s-' + x.id + '">' + ctx.av(x.id, 30) + '<div class="ml-smain"><div class="ml-sname"><b>' + E(ctx, x.name) + '</b><span>离' + E(ctx, pname(req.pickup)) + ' ' + x.dist.approach + ' 米</span></div>' +
         '<div class="ml-blk">' + x.blockers.map(function (t, i) { return bk(ctx, x.blockerCodes[i], t); }).join('') + '</div></div></div>';
     }).join('');
     return nav(1) + taskCard(ctx, req) + weightsCard(ctx) +
       '<div class="card card--pad ml-rank"><h3 class="sec-title">' + ctx.icon('users') + '可以问的 ' + ok.length + ' 位<small>右侧：总分 / 接单概率</small></h3>' +
-      (ok.length ? '<div class="ml-rlist">' + okRows + '</div>' : '<div class="ml-empty">全校都不合适，见下方原因</div>') + '</div>' +
+      // 权重一改，排名条目从旧位置滑到新位置
+      (ok.length ? '<div class="ml-rlist" data-flip data-stagger>' + okRows + '</div>' : '<div class="ml-empty">全校都不合适，见下方原因</div>') + '</div>' +
       '<div class="card card--pad ml-rank"><h3 class="sec-title">' + ctx.icon('filter') + '跳过的 ' + bad.length + ' 位<small>写明原因，不打扰</small></h3>' +
-      (bad.length ? '<div class="ml-slist">' + badRows + '</div>' : '<div class="ml-empty">没有人被跳过</div>') + '</div>' +
+      (bad.length ? '<div class="ml-slist" data-flip data-stagger>' + badRows + '</div>' : '<div class="ml-empty">没有人被跳过</div>') + '</div>' +
       '<div class="foot-note">' + E(ctx, W.DISCLAIMER) + ' · 信用分只用于互助匹配</div>';
   }
 

@@ -78,8 +78,8 @@
   function bubbleOther(ctx, id, text, extra) {
     return '<div class="msg msg--tt aa-msg aa-msg--other">' + ctx.av(id, 36) + '<div class="aa-col"><div class="aa-from">' + ctx.esc(nm(id)) + '的豚豚</div><div class="bubble">' + said(ctx, text) + '</div>' + (extra || '') + '</div></div>';
   }
-  function bubbleMe(ctx, text, photo) {
-    return '<div class="msg msg--me aa-msg"><div class="bubble">' + (photo ? '<img class="aa-shot" src="' + ctx.esc(photo) + '" alt="附带的照片">' : '') + ctx.esc(text) + '</div><span class="msg__ava--me">' + ctx.icon('userSolid') + '</span></div>';
+  function bubbleMe(ctx, text, photo, key) {
+    return '<div class="msg msg--me aa-msg"' + (key ? ' data-mid="' + key + '"' : '') + '><div class="bubble">' + (photo ? '<img class="aa-shot" src="' + ctx.esc(photo) + '" alt="附带的照片">' : '') + ctx.esc(text) + '</div><span class="msg__ava--me">' + ctx.icon('userSolid') + '</span></div>';
   }
   function sysLine(ctx, text, icon, m) {
     return '<div class="aa-sys">' + ctx.icon(icon || 'info', 'mini') + '<span>' + ctx.esc(text) + aiMark(ctx, m) + '</span></div>';
@@ -268,12 +268,13 @@
     ask(ctx, st, turn);
   }
   function talkHTML(ctx, st, turn) {
-    var mine = bubbleMe(ctx, turn.q, turn.photo);
-    if (turn.off) return mine + bubbleHTML(ctx, ctx.esc('这句话要交给 SAIG 模型理解，但' + turn.why + '。') + '<button class="btn btn--outline btn--sm aa-retry" data-act="a2a:retry" data-at="' + turn.at + '">' + ctx.icon('refresh', 'mini') + '再试一次</button>', '', ' data-talk="off"');
-    if (turn.a == null) return mine + bubbleHTML(ctx, ctx.aiThinking(turn.photo ? '豚豚在看照片理解…' : '豚豚在用 SAIG 理解…'), '', ' data-talk="wait"');
+    // data-k：每轮对话有自己的身份；「在想」与回复用不同的 key，回复出来时会作为新气泡弹出
+    var mine = bubbleMe(ctx, turn.q, turn.photo, 'q' + turn.at);
+    if (turn.off) return mine + bubbleHTML(ctx, ctx.esc('这句话要交给 SAIG 模型理解，但' + turn.why + '。') + '<button class="btn btn--outline btn--sm aa-retry" data-act="a2a:retry" data-at="' + turn.at + '">' + ctx.icon('refresh', 'mini') + '再试一次</button>', '', ' data-talk="off" data-mid="o' + turn.at + '"');
+    if (turn.a == null) return mine + bubbleHTML(ctx, ctx.aiThinking(turn.photo ? '豚豚在看照片理解…' : '豚豚在用 SAIG 理解…'), '', ' data-talk="wait" data-mid="w' + turn.at + '"');
     var tag = '<span class="aa-ai">' + ctx.aiTag(turn.source, 'SAIG') + '</span>';
     var card = st.draft && st.draft.turn === turn ? draftCard(ctx, st) : turn.published ? '<div class="aa-sys">' + ctx.icon('check', 'mini') + '<span>这张任务卡已发布</span></div>' : '';
-    return mine + bubbleHTML(ctx, ctx.esc(turn.a) + tag, card, ' data-talk="saig" data-intent="' + (turn.intent || '') + '"');
+    return mine + bubbleHTML(ctx, ctx.esc(turn.a) + tag, card, ' data-talk="saig" data-mid="a' + turn.at + '" data-intent="' + (turn.intent || '') + '"');
   }
   // 照片：压到 1024px 内的 JPEG（data URL），只在本页内存里，发单时不带上
   function readPhoto(file) {
@@ -355,10 +356,11 @@
         var st = ctx.stateOf('tt'); if (!st.draft || !st.draft.res || !st.draft.res.ok) return;
         var t = st.draft.res.task; t.text = st.draft.text;
         el.disabled = true;
+        var spot = el.getBoundingClientRect();
         hub().publish(t).then(function (r) {
           if (!r || !r.ok) { el.disabled = false; ctx.toast((r && r.error) || '发布失败', 'error'); return; }
           if (st.draft.turn) st.draft.turn.published = true;
-          st.draft = null; ctx.toast('已发布，豚豚去找同学啦', 'ok'); ctx.rerender();
+          st.draft = null; ctx.motion.burst(spot); ctx.toast('已发布，豚豚去找同学啦', 'ok'); ctx.rerender();
         });
       }
     }
@@ -382,10 +384,10 @@
     hub().act(el.getAttribute('data-tid'), 'progress', { stage: el.getAttribute('data-stage') }).then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '操作失败', 'error'); });
   };
   TT.globalActions['a2a:receive'] = function (ctx, el) {
-    var th = hub().thread(el.getAttribute('data-tid'));
+    var th = hub().thread(el.getAttribute('data-tid')), spot = el.getBoundingClientRect();
     ctx.confirm({ title: '确认收到', body: '确认后 ' + fx(th.frozen / 100) + ' 积分将放给' + nm(th.provider) + '，不能撤回。', ok: '确认收到' }).then(function (y) {
       if (!y) return;
-      hub().act(th.id, 'receive').then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '操作失败', 'error'); else { ctx.toast('已放款，记得互评哦', 'ok'); ctx.go('/t/' + th.id); } });
+      hub().act(th.id, 'receive').then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '操作失败', 'error'); else { ctx.motion.burst(spot); ctx.toast('已放款，记得互评哦', 'ok'); ctx.go('/t/' + th.id); } });
     });
   };
 
@@ -502,8 +504,8 @@
       'a2a:star': function (ctx, el) { ctx.stateOf('rate:' + el.getAttribute('data-tid')).stars = Number(el.getAttribute('data-n')); ctx.rerender(); },
       'a2a:tag': function (ctx, el) { var st = ctx.stateOf('rate:' + el.getAttribute('data-tid')), g = el.getAttribute('data-tag'); st.tags = st.tags || []; var i = st.tags.indexOf(g); if (i >= 0) st.tags.splice(i, 1); else st.tags.push(g); ctx.rerender(); },
       'a2a:rate': function (ctx, el) {
-        var tid = el.getAttribute('data-tid'), st = ctx.stateOf('rate:' + tid), txt = document.getElementById('rateText');
-        hub().act(tid, 'rate', { stars: st.stars || 5, tags: st.tags || [], comment: txt ? txt.value : '' }).then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '提交失败', 'error'); else ctx.toast('评价已提交，豚豚日记也写好啦', 'ok'); });
+        var tid = el.getAttribute('data-tid'), st = ctx.stateOf('rate:' + tid), txt = document.getElementById('rateText'), spot = el.getBoundingClientRect();
+        hub().act(tid, 'rate', { stars: st.stars || 5, tags: st.tags || [], comment: txt ? txt.value : '' }).then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '提交失败', 'error'); else { ctx.motion.burst(spot); ctx.toast('评价已提交，豚豚日记也写好啦', 'ok'); } });
       },
       'a2a:dispute': function (ctx, el) {
         ctx.sheet({ title: '反馈问题', html: '<label class="field"><span>遇到了什么问题？</span><select class="select" id="dispReason"><option>没有收到</option><option>东西不对</option><option>超时很久</option><option>其他问题</option></select></label><div class="note" style="margin-top:10px">' + ctx.icon('info') + '提交后转人工复核，复核前积分继续冻结，不会放款。</div>',

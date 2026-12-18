@@ -727,7 +727,7 @@
   var LIST_TONE = { pending: 'blue', delivering: 'blue', confirming: 'blue', disputed: 'amber', released: 'green', refunded: 'violet' };
   function orderCard(ctx, o, now) {
     var cd = o.status === 'pending' ? ' · <span class="es-oc__cd">剩余 <b data-es-deadline="' + o.deadline + '">' + mmss(E.secondsLeft(o, now)) + '</b></span>' : '';
-    return '<button type="button" class="card es-oc" data-act="go" data-to="/escrow/o/' + o.id + '" aria-label="' + ctx.esc(o.no + ' ' + o.title + ' ' + E.STATUS[o.status].label) + '">' +
+    return '<button type="button" class="card es-oc" data-mid="oc-' + o.id + '" data-act="go" data-to="/escrow/o/' + o.id + '" aria-label="' + ctx.esc(o.no + ' ' + o.title + ' ' + E.STATUS[o.status].label) + '">' +
       '<span class="es-oc__ic es-tone--' + LIST_TONE[o.status] + '">' + ic(ctx, ST_ICON[o.status]) + '</span>' +
       '<span class="es-oc__body"><b class="es-oc__t">' + ctx.esc(o.title) + '</b>' +
       '<span class="es-oc__m">' + ctx.esc(o.no) + ' · ' + E.clock(o.createdAt) + ' 下单' + cd + '</span></span>' +
@@ -763,7 +763,7 @@
           var on = ui.filter === f[0];
           return '<button type="button" class="' + (on ? 'on' : '') + '" aria-pressed="' + on + '" data-act="escrow:filter" data-filter="' + f[0] + '">' + f[1] + ' ' + f[2] + '</button>';
         }).join('') + '</div>' +
-        '<div class="es-list">' + (list.slice().reverse().map(function (o) { return orderCard(ctx, o, now); }).join('') ||
+        '<div class="es-list" data-stagger>' + (list.slice().reverse().map(function (o) { return orderCard(ctx, o, now); }).join('') ||
           '<div class="card empty es-empty">' + ctx.img('tt-peek', 0.8) + (all.length ? '这个筛选下暂无互助单' : '还没有互助单，点下方「新建互助单」开始') + '</div>') + '</div></section>';
       html += quotaCard(ctx, s, now, true);
       html += '<section class="card es-tools" aria-label="更多"><div class="list">' +
@@ -958,12 +958,13 @@
     else if (st === 'released') { vCls = ' es-vault--empty'; vIcon = 'checkCircle'; rd = '+' + fmt(o.amount) + ' 放款'; note = '本单冻结已归零，不会再次结算'; }
     else if (st === 'refunded') { vCls = ' es-vault--empty'; vIcon = 'esBack'; ld = '+' + fmt(o.amount) + ' 退回'; note = (o.resolution && o.resolution.by === 'system' ? '超时已原路退回小禾' : '裁决退回委托人小禾') + '，冻结已归零'; }
     function acct(label, v, delta) {
-      return '<div class="es-flow__acct"><span class="k">' + label + '</span><b>' + fmt(v) + '</b>' + (delta ? '<em>' + delta + '</em>' : '<em class="es-ghost">·</em>') + '</div>';
+      // 数字带 data-count：放款 / 退回时托管里的积分滚到对方账户
+      return '<div class="es-flow__acct"><span class="k">' + label + '</span><b data-count>' + fmt(v) + '</b>' + (delta ? '<em>' + delta + '</em>' : '<em class="es-ghost">·</em>') + '</div>';
     }
     return '<section class="card card--pad" aria-label="资金托管"><h3 class="sec-title">' + ctx.icon('wallet') + '资金托管<small>单位：积分</small></h3>' +
       '<div class="es-flow" role="group" aria-label="资金流向">' + acct('小禾 · 可用', s.accounts.xiaohe, ld) +
       '<span class="es-flow__arr">' + ctx.icon('chevRight') + '</span>' +
-      '<div class="es-vault' + vCls + '"><span class="k">' + ic(ctx, vIcon, 'mini') + vLabel + '</span><b>' + fmt(o.frozen) + '</b><em>订单 ' + fmt(o.amount) + '</em></div>' +
+      '<div class="es-vault' + vCls + '"><span class="k">' + ic(ctx, vIcon, 'mini') + vLabel + '</span><b data-count>' + fmt(o.frozen) + '</b><em>订单 ' + fmt(o.amount) + '</em></div>' +
       '<span class="es-flow__arr">' + ctx.icon('chevRight') + '</span>' + acct('阿川 · 可用', s.accounts.achuan, rd) + '</div>' +
       '<div class="hint es-flow__note">' + ctx.icon('info') + note + '</div></section>';
   }
@@ -1335,7 +1336,9 @@
         html: '将从订单 <b>' + ctx.esc(o.no) + '</b> 的冻结中放款给 <b>阿川（跑腿人）</b>：<div class="es-confirm-amt">' + fmt(o.amount) + '<small> 积分</small></div><div class="es-confirm-sub">放款后订单进入终态「已放款」，不可撤销、不会再次结算。</div>',
         ok: '确认放款'
       }).then(function (yes) {
-        if (yes) act(ctx, { type: 'confirm', actor: ui.role, orderId: o.id }, 'confirm:' + o.id, '已放款 ' + fmt(o.amount) + ' 积分给阿川');
+        if (yes) act(ctx, { type: 'confirm', actor: ui.role, orderId: o.id }, 'confirm:' + o.id, '已放款 ' + fmt(o.amount) + ' 积分给阿川').then(function (res) {
+          if (res && res.ok && !res.duplicate) setTimeout(function () { ctx.motion.burst(document.querySelector('.es-flow > .es-flow__acct:last-child b')); }, 450);
+        });
       });
     },
     'escrow:dispute': function (ctx, el) {

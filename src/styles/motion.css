@@ -1,0 +1,202 @@
+/* 豚豚 · 动效（最后加载，覆盖在设计系统与各页样式之上）
+   原则：只动 transform / opacity；入场慢、退场快；一次只强调一件事；
+   入场动画只用 backwards 填充（终点就是元素本来的样子），动画没播也不会留下看不见的元素。
+   开关：<html class="m-off">（自动化测试 / ?motion=off）全部不播；系统「减弱动态效果」时几乎不播。 */
+:root {
+  --m-ease-out: cubic-bezier(.22, 1, .36, 1);
+  --m-ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --m-ease-in: cubic-bezier(.4, 0, 1, 1);
+  --m-ease-io: cubic-bezier(.65, 0, .35, 1);
+  --m-fast: 140ms;
+  --m-base: 240ms;
+  --m-slow: 420ms;
+}
+
+@keyframes mViewPush { from { opacity: 0; transform: translate3d(28px, 0, 0); } }
+@keyframes mViewPop { from { opacity: 0; transform: translate3d(-28px, 0, 0); } }
+@keyframes mRise { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
+@keyframes mRiseSm { from { opacity: 0; transform: translate3d(0, 7px, 0); } }
+@keyframes mFade { from { opacity: 0; } }
+@keyframes mIn { from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.98); } }
+@keyframes mZoom { from { opacity: 0; transform: scale(.82); } }
+@keyframes mPopIn { 0% { transform: scale(.6); } 100% { transform: none; } }
+@keyframes mGrowX { from { transform: scaleX(0); } }
+@keyframes mTitle { from { opacity: 0; transform: translate3d(0, 6px, 0); } }
+@keyframes mMsg { from { opacity: 0; transform: translate3d(0, 12px, 0) scale(.9); } }
+@keyframes mToastIn { from { opacity: 0; transform: translate3d(0, -18px, 0) scale(.94); } }
+@keyframes mBump { 0% { transform: none; } 35% { transform: scale(1.12); } 100% { transform: none; } }
+@keyframes mFloat { 0%, 100% { translate: 0 0; rotate: 0deg; } 50% { translate: 0 -5px; rotate: -1.5deg; } }
+@keyframes mShine { from { transform: translateX(-120%); } to { transform: translateX(220%); } }
+@keyframes mShake { 0%, 100% { transform: none; } 20% { transform: translateX(-5px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@keyframes mBeat { 0%, 100% { transform: none; } 12% { transform: scale(1.14); } 28% { transform: none; } }
+@keyframes mGlowAmber { 0%, 100% { box-shadow: 0 6px 18px rgba(194, 122, 18, .14); } 50% { box-shadow: 0 0 0 4px rgba(242, 196, 109, .35), 0 6px 18px rgba(194, 122, 18, .18); } }
+@keyframes mBreath { 0%, 100% { box-shadow: 0 0 0 0 rgba(47, 120, 250, .28); } 50% { box-shadow: 0 0 0 6px rgba(47, 120, 250, 0); } }
+@keyframes mBurst {
+  0% { transform: translate3d(0, 0, 0) scale(.3) rotate(0deg); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate3d(var(--dx), calc(var(--dy) + 22px), 0) scale(1) rotate(var(--rot)); opacity: 0; }
+}
+
+/* ---------- 切换页面：整页按方向滑入，卡片依次浮上来 ---------- */
+#view.m-enter--push { animation: mViewPush .42s var(--m-ease-out) backwards; }
+#view.m-enter--pop { animation: mViewPop .42s var(--m-ease-out) backwards; }
+#view.m-enter > * { animation: mRise .52s var(--m-ease-out) backwards; }
+#view.m-enter > :nth-child(2) { animation-delay: 45ms; }
+#view.m-enter > :nth-child(3) { animation-delay: 90ms; }
+#view.m-enter > :nth-child(4) { animation-delay: 135ms; }
+#view.m-enter > :nth-child(5) { animation-delay: 180ms; }
+#view.m-enter > :nth-child(6) { animation-delay: 225ms; }
+#view.m-enter > :nth-child(7) { animation-delay: 270ms; }
+#view.m-enter > :nth-child(8) { animation-delay: 315ms; }
+#view.m-enter > :nth-child(n+9) { animation-delay: 350ms; }
+
+/* 列表、时间线、宫格里的条目再错开一点（只在进页面或整块新出现时） */
+#view.m-enter :is(.list, .tl, .kv, [data-stagger]) > :not([data-mx]),
+:is(.list, .tl, .kv, [data-stagger]).mx-in > :not([data-mx]) { animation: mRiseSm .46s var(--m-ease-out) backwards; animation-delay: 150ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(2) { animation-delay: 185ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(3) { animation-delay: 220ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(4) { animation-delay: 255ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(5) { animation-delay: 290ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(6) { animation-delay: 325ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(7) { animation-delay: 360ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(8) { animation-delay: 395ms; }
+:is(#view.m-enter :is(.list, .tl, .kv, [data-stagger]), :is(.list, .tl, .kv, [data-stagger]).mx-in) > :nth-child(n+9) { animation-delay: 430ms; }
+
+/* 宫格图标：弹出来 */
+#view.m-enter .grid4 > * { animation: mZoom .5s var(--m-ease-spring) backwards; animation-delay: 120ms; }
+#view.m-enter .grid4 > :nth-child(2) { animation-delay: 150ms; }
+#view.m-enter .grid4 > :nth-child(3) { animation-delay: 180ms; }
+#view.m-enter .grid4 > :nth-child(4) { animation-delay: 210ms; }
+#view.m-enter .grid4 > :nth-child(5) { animation-delay: 240ms; }
+#view.m-enter .grid4 > :nth-child(6) { animation-delay: 270ms; }
+#view.m-enter .grid4 > :nth-child(7) { animation-delay: 300ms; }
+#view.m-enter .grid4 > :nth-child(n+8) { animation-delay: 330ms; }
+
+/* 进度条：进页面时从左长出来；数值变化时平滑过渡 */
+.bar:not(.es-cd__bar) > i, .pv-prog > i, .pv-prog i { transition: width .7s var(--m-ease-out); }
+#view.m-enter :is(.bar, .pv-prog) > i, .mx-in :is(.bar, .pv-prog) > i { transform-origin: 0 50%; animation: mGrowX .9s var(--m-ease-out) backwards; animation-delay: 220ms; }
+
+/* 新出现的节点（重绘时插进来的）：轻轻浮现 */
+.mx-in { animation: mIn .42s var(--m-ease-out) backwards; animation-delay: var(--mx-d, 0ms); }
+.msg.mx-in { animation: mMsg .5s var(--m-ease-spring) backwards; animation-delay: var(--mx-d, 0ms); transform-origin: 0 100%; }
+.msg--me.mx-in { transform-origin: 100% 100%; }
+.mx-bump { animation: mBump .5s var(--m-ease-spring); }
+
+/* ---------- 导航栏与底部操作区 ---------- */
+.nav__title.mx-title { animation: mTitle .38s var(--m-ease-out) backwards; }
+.nav__back { transition: opacity var(--m-base) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out); }
+#actions.mx-bar > * { animation: mRise .46s var(--m-ease-out) backwards; animation-delay: 120ms; }
+
+/* ---------- 底部标签栏：高亮块滑动 + 图标弹一下 ---------- */
+.app .tabbar::before {
+  content: ""; position: absolute; top: 6px; width: 50px; height: 32px; border-radius: 16px;
+  left: calc(var(--tab, 0) * 20% + 10% - 25px);
+  background: linear-gradient(180deg, rgba(47, 120, 250, .13), rgba(47, 120, 250, .07));
+  transition: left .55s var(--m-ease-spring); pointer-events: none;
+}
+.app .tabbar.mx-tab-init::before { transition: none; }
+.tab { position: relative; transition: color var(--m-base) var(--m-ease-out); }
+.tab .ic { transition: transform var(--m-base) var(--m-ease-out); }
+.tab--on .ic { animation: mPopIn .5s var(--m-ease-spring); }
+
+/* ---------- 按压反馈 ---------- */
+.btn, .chip, .seg > button, .tile, .list__item, .send, .mic, .star, button.card, .card[data-act], .capsule button, .sheet__x, .nav__back, .row[data-act] {
+  transition: transform var(--m-fast) var(--m-ease-out), box-shadow var(--m-base) ease, background-color var(--m-base) ease,
+    color var(--m-base) ease, border-color var(--m-base) ease, opacity var(--m-base) ease, filter var(--m-base) ease;
+}
+.btn:not([disabled]):active, .send:active, .mic:active, .chip:active, .seg > button:active, .capsule button:active, .sheet__x:active, .nav__back:active { transform: scale(.95); transition-duration: 80ms; }
+.tile:active, button.card:active, .card[data-act]:active, .row[data-act]:active { transform: scale(.975); transition-duration: 80ms; }
+.list__item:active { background-color: rgba(47, 120, 250, .07); }
+.star:active { transform: scale(.85); }
+@media (hover: hover) {
+  .tile:hover, button.card:hover, .card[data-act]:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(70, 110, 190, .16), 0 2px 4px rgba(70, 110, 190, .08); }
+  .btn--primary:not([disabled]):hover, .send:hover { filter: brightness(1.06); box-shadow: 0 9px 20px rgba(47, 120, 250, .36); }
+  .btn--outline:not([disabled]):hover, .btn--ghost:not([disabled]):hover { background-color: rgba(255, 255, 255, .92); }
+  .chip:hover { filter: brightness(1.03); }
+}
+
+/* ---------- 开关：圆钮弹过去，按住时拉长 ---------- */
+.switch i { transition: background-color .28s var(--m-ease-out), box-shadow .2s ease; }
+.switch i::after { left: 3px; transition: transform .42s var(--m-ease-spring), width .2s var(--m-ease-out); }
+.switch input:checked + i::after { left: 3px; transform: translateX(18px); }
+.switch input:not(:disabled):active + i::after { width: 27px; }
+.switch input:not(:disabled):checked:active + i::after { transform: translateX(13px); }
+
+/* 勾选、星星、选中的标签：选中时弹一下 */
+.check__box--on { animation: mPopIn .36s var(--m-ease-spring); }
+.check__box .ic { transition: transform .2s var(--m-ease-out); }
+.star--on .ic { animation: mPopIn .45s var(--m-ease-spring) backwards; }
+.chip--on { animation: mPopIn .32s var(--m-ease-spring); }
+
+/* ---------- 分段控件：高亮块滑到选中项（JS 生成 .m-seg-pill） ---------- */
+.seg { position: relative; }
+.seg > .m-seg-pill { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; transition: transform .5s var(--m-ease-spring), width .45s var(--m-ease-out), height .3s var(--m-ease-out), opacity .2s; }
+.seg.mx-seg > :not(.m-seg-pill) { position: relative; z-index: 1; }
+.seg.mx-seg > .on { background: transparent !important; box-shadow: none !important; border-color: transparent !important; }
+
+/* ---------- 底部弹层：从底部滑上来，内容依次出现 ---------- */
+.sheet-mask { transition: opacity .32s ease; }
+.sheet { opacity: 1; transform: translate3d(0, 100%, 0); transition: transform .46s var(--m-ease-out); }
+.sheet-wrap--in .sheet { transform: none; }
+.sheet-wrap--out .sheet { transform: translate3d(0, 100%, 0); transition: transform .24s var(--m-ease-in); }
+.sheet-wrap--out .sheet-mask { opacity: 0; transition-duration: .22s; }
+.sheet-wrap--in .sheet__body > *, .sheet-wrap--in .sheet__acts { animation: mRiseSm .44s var(--m-ease-out) backwards; animation-delay: 120ms; }
+.sheet-wrap--in .sheet__body > :nth-child(2) { animation-delay: 160ms; }
+.sheet-wrap--in .sheet__body > :nth-child(3) { animation-delay: 200ms; }
+.sheet-wrap--in .sheet__body > :nth-child(4) { animation-delay: 240ms; }
+.sheet-wrap--in .sheet__body > :nth-child(n+5) { animation-delay: 270ms; }
+.sheet-wrap--in .sheet__acts { animation-delay: 220ms; }
+
+/* ---------- 提示条：从上方弹下来 ---------- */
+.toast { animation: mToastIn .52s var(--m-ease-spring) backwards; transform-origin: 50% 0; }
+.toast--out { opacity: 0; transform: translate3d(0, -10px, 0) scale(.97); transition: opacity .22s var(--m-ease-in), transform .22s var(--m-ease-in); }
+.toast .ic { animation: mPopIn .5s var(--m-ease-spring) backwards; animation-delay: 80ms; }
+
+/* ---------- 豚豚：大插画轻轻漂浮；头像在豚豚思考时呼吸 ---------- */
+.hero__art img, .ac-hero img, .empty img,
+#view img[src*="assets/img/tt-"]:not([src*="tt-chat"]):not([src*="tt-avatar"]) { animation: mFloat 6s var(--m-ease-io) infinite; }
+.msg--tt:has(.ai-thinking) .tt-ava { animation: mBreath 1.6s ease-in-out infinite; }
+.ai-thinking i { animation-duration: 1.1s; animation-timing-function: var(--m-ease-io); }
+
+/* 「SAIG 生成」标签出现时扫过一道光 */
+.ai-tag--saig { position: relative; overflow: hidden; }
+.ai-tag--saig::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .85), transparent);
+  transform: translateX(-120%); animation: mShine 1.1s var(--m-ease-out) .35s 1 both; pointer-events: none;
+}
+
+/* ---------- 庆祝彩点 ---------- */
+.m-burst { position: absolute; z-index: 60; width: 0; height: 0; pointer-events: none; }
+.m-burst i { position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; border-radius: 50%; animation: mBurst .95s var(--m-ease-out) forwards; }
+.m-burst .m-burst__bar { width: 4px; height: 11px; left: -2px; top: -5.5px; border-radius: 2px; }
+
+/* ---------- 各题的点睛动效 ---------- */
+/* 被拦下 / 出错：出现时左右抖一下 */
+.note--red.mx-in, .es-err.mx-in { animation: mIn .36s var(--m-ease-out) backwards, mShake .5s var(--m-ease-out) .12s; }
+.pv-burst__i--no em { animation: mShake .5s var(--m-ease-out) .55s backwards; }
+/* 展开的条目：内容浮现 */
+details[open] > :not(summary) { animation: mRiseSm .34s var(--m-ease-out); }
+details > summary { transition: background-color var(--m-base) ease; }
+
+/* #11 互助单：进度点依次点亮，当前步呼吸；待你决定的卡片轻轻发光 */
+.aa-steps li i, .aa-steps li::before { transition: background-color .45s var(--m-ease-out), border-color .45s var(--m-ease-out), box-shadow .45s var(--m-ease-out); }
+.aa-steps li.done i { animation: mPopIn .42s var(--m-ease-spring) backwards; }
+.aa-steps li:nth-child(2).done i { animation-delay: 60ms; } .aa-steps li:nth-child(3).done i { animation-delay: 120ms; }
+.aa-steps li:nth-child(4).done i { animation-delay: 180ms; } .aa-steps li:nth-child(5).done i { animation-delay: 240ms; }
+.aa-steps li:nth-child(6).done i { animation-delay: 300ms; } .aa-steps li:nth-child(7).done i { animation-delay: 360ms; }
+.aa-steps:not(.aa-steps--off) li.now i { animation: mBreath 1.8s ease-in-out infinite; }
+.aa-ask--open { animation: mGlowAmber 2.2s ease-in-out 3; }
+
+/* #13 担保：倒计时最后 5 秒心跳 */
+.es-cd--urgent .es-cd__v { display: inline-block; animation: mBeat 1s ease-in-out infinite; }
+
+/* #16 性格：选中的卡片弹一下 */
+.ps-card--on { animation: mBump .46s var(--m-ease-spring); }
+.hero__art.mx-in, .ps-head__art.mx-in { animation: mZoom .55s var(--m-ease-spring) backwards; }
+
+/* ---------- 开关：动效关闭 / 减弱动态效果 ---------- */
+html.m-off *, html.m-off *::before, html.m-off *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}

@@ -5,8 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>豚豚互助 · 演示导航（#11–#16）</title>
   <link rel="icon" href="assets/img/tt-avatar.png">
+  <script>
+    /* 动效开关：自动化测试（navigator.webdriver）默认关闭，保证断言与截图稳定；?motion=on 强制打开，?motion=off 关闭 */
+    (function () { var q = location.search; if (/[?&]motion=off\b/.test(q) || (navigator.webdriver && !/[?&]motion=on\b/.test(q))) document.documentElement.classList.add('m-off'); })();
+  </script>
   <style>
     :root {
+      /* 动效令牌：与小程序一致 */
+      --m-ease-out: cubic-bezier(.22, 1, .36, 1); --m-ease-spring: cubic-bezier(.34, 1.56, .64, 1); --m-ease-in: cubic-bezier(.4, 0, 1, 1);
+      --m-fast: 140ms; --m-base: 240ms; --m-slow: 420ms;
       --ink: #15172A; --ink-2: #4A5064; --ink-3: #7A8194; --line: #E3E8F4;
       --blue: #2F78FA; --blue-ink: #2B5FD9; --blue-soft: #E3EDFF;
       --green: #1F9D5B; --green-soft: #DDF5E7; --amber: #C27A12; --amber-soft: #FFF1D9;
@@ -29,28 +36,41 @@
     .brand small { display: block; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
     .top__sp { flex: 1; }
     .pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--shadow); font-size: 12.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
-    .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+    .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; transition: background-color var(--m-base), box-shadow var(--m-base); }
+    .pill.g-pop i { animation: gPop var(--m-slow) var(--m-ease-spring); } /* 状态检测出结果时小圆点弹一下 */
     .pill--ok i { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
     .pill--warn i { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
     .timer { display: inline-flex; align-items: center; gap: 4px; height: 38px; padding: 0 6px 0 14px; border-radius: 12px; background: #16203A; color: #fff; box-shadow: var(--shadow); }
     .timer b { font: 700 18px/1 ui-monospace, SFMono-Regular, Menlo, monospace; min-width: 62px; letter-spacing: .5px; }
     .timer small { font-size: 11px; color: #9FB0D6; margin-right: 4px; }
-    .timer button { width: 30px; height: 30px; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .1); color: #fff; font-size: 13px; }
+    .timer button { width: 30px; height: 30px; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .1); color: #fff; font-size: 13px; transition: background-color var(--m-fast), transform var(--m-fast) var(--m-ease-out); }
     .timer button:hover { background: rgba(255, 255, 255, .2); }
+    .timer button:active { transform: scale(.88); }
+    .timer b { transition: color var(--m-slow) var(--m-ease-out); }
     .timer.is-warn b { color: #FFC56B; }
     .timer.is-over b { color: #FF8A80; }
+    /* 计时中：「本题计时」前一颗小红点轻轻呼吸（本页唯一的循环动效，暂停即停） */
+    .timer small { display: inline-flex; align-items: center; gap: 5px; }
+    .timer small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #FF6B5E; display: none; }
+    .timer.is-run small::before { display: block; animation: gBreath 1.6s ease-in-out infinite; }
 
     /* 题目切换 */
     .tabs { display: flex; gap: 8px; padding: 0 22px 12px; overflow-x: auto; scrollbar-width: none; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab { flex: 1 1 0; min-width: 150px; display: flex; align-items: center; gap: 9px; padding: 7px 12px 7px 8px; border-radius: 14px; border: 1px solid var(--glass-line); background: var(--glass); box-shadow: var(--shadow); text-align: left; }
-    .tab__no { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: var(--blue-soft); color: var(--blue-ink); }
+    .tab { position: relative; flex: 1 1 0; min-width: 150px; display: flex; align-items: center; gap: 9px; padding: 7px 12px 7px 8px; border-radius: 14px; border: 1px solid var(--glass-line); background: var(--glass); box-shadow: var(--shadow); text-align: left;
+      transition: color var(--m-base) var(--m-ease-out), border-color var(--m-base), box-shadow var(--m-base) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out); }
+    .tab::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; background: linear-gradient(90deg, #5A97FC 0%, #2F76F9 100%); opacity: 0; transition: opacity var(--m-base) var(--m-ease-out); }
+    .tab > * { position: relative; }
+    .tab:active { transform: scale(.97); }
+    @media (hover: hover) { .tab:not(.is-on):hover { transform: translateY(-1px); box-shadow: 0 10px 22px rgba(70, 110, 190, .16); } }
+    .tab__no { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 13px; background: var(--blue-soft); color: var(--blue-ink); transition: background-color var(--m-base), color var(--m-base); }
     .tab > span:last-child { flex: 1; min-width: 0; }
     .tab__t { display: block; font-weight: 700; font-size: 13.5px; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tab__m { display: block; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+    .tab__m { display: block; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; transition: color var(--m-base); }
     .tab__bar { display: block; width: 100%; height: 3px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
-    .tab__bar span { display: block; height: 100%; background: var(--green); transition: width .25s; }
-    .tab.is-on { background: linear-gradient(90deg, #5A97FC 0%, #2F76F9 100%); border-color: transparent; color: #fff; box-shadow: 0 6px 14px rgba(47, 120, 250, .30); }
+    .tab__bar span { display: block; width: 100%; height: 100%; background: var(--green); transform-origin: 0 50%; transition: transform var(--m-slow) var(--m-ease-out), background-color var(--m-base); }
+    .tab.is-on { border-color: transparent; color: #fff; box-shadow: 0 6px 14px rgba(47, 120, 250, .30); }
+    .tab.is-on::before { opacity: 1; }
     .tab.is-on .tab__no { background: rgba(255, 255, 255, .22); color: #fff; }
     .tab.is-on .tab__m { color: rgba(255, 255, 255, .82); }
     .tab.is-on .tab__bar { background: rgba(255, 255, 255, .3); }
@@ -76,9 +96,11 @@
     .crit { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; align-items: center; }
     .crit__l { font-size: 13px; }
     .crit__l span { display: block; height: 5px; border-radius: 3px; background: var(--line); margin-top: 3px; overflow: hidden; }
-    .crit__l span i { display: block; height: 100%; background: linear-gradient(90deg, #5A97FC, #2F76F9); border-radius: 3px; }
-    .crit__v { font-weight: 800; color: var(--blue-ink); font-size: 13px; text-align: right; }
-    .crit__l.is-done span i { background: var(--green); }
+    .crit__l span i { position: relative; display: block; height: 100%; background: linear-gradient(90deg, #5A97FC, #2F76F9); border-radius: 3px; transform-origin: 0 50%; }
+    .crit__l span i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--green); opacity: 0; transition: opacity var(--m-slow) var(--m-ease-out); }
+    .crit__v { font-weight: 800; color: var(--blue-ink); font-size: 13px; text-align: right; transition: color var(--m-slow) var(--m-ease-out); }
+    .crit__l.is-done span i::after { opacity: 1; }
+    .crit__l.is-done + .crit__v { color: var(--green); }
     .red { background: var(--red-soft); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
     .red b { color: var(--red); font-size: 13px; display: flex; align-items: center; gap: 6px; }
     .red ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: #8E2B24; }
@@ -95,18 +117,23 @@
     .steps-h { display: flex; align-items: center; justify-content: space-between; margin: 20px 2px 10px; }
     .steps-h h3 { margin: 0; font-size: 16px; }
     .steps-h small { color: var(--ink-3); }
-    .step { position: relative; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; border: 2px solid transparent; }
+    .step { position: relative; cursor: pointer; transition: border-color var(--m-base) var(--m-ease-out), box-shadow var(--m-base) var(--m-ease-out), transform var(--m-base) var(--m-ease-out); border: 2px solid transparent; }
     .step:hover { border-color: rgba(47, 120, 250, .25); }
+    @media (hover: hover) { .step:not(.is-on):hover { transform: translateY(-1px); box-shadow: 0 10px 22px rgba(70, 110, 190, .14); } }
     .step.is-on { border-color: var(--blue); box-shadow: 0 10px 26px rgba(47, 120, 250, .20); }
     .step__h { display: flex; gap: 12px; align-items: flex-start; }
-    .step__no { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; background: var(--blue-soft); color: var(--blue-ink); }
-    .step.is-on .step__no { background: var(--blue); color: #fff; }
+    .step__no { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font-weight: 800; background: var(--blue-soft); color: var(--blue-ink); transition: background-color var(--m-base), color var(--m-base), transform var(--m-slow) var(--m-ease-spring); }
+    .step.is-on .step__no { background: var(--blue); color: #fff; transform: scale(1.08); }
+    .step.is-on .step__b { animation: gRise var(--m-slow) var(--m-ease-out) backwards; } /* 切到这一步时，展开的操作与讲解上浮出现 */
     .step__no--v { background: var(--amber-soft); color: var(--amber); font-size: 12px; }
     .step__t { flex: 1; min-width: 0; }
     .step__t h4 { margin: 3px 0 6px; font-size: 15px; line-height: 1.45; }
     .step__t .meta { margin: 0; }
-    .done { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; color: var(--ink-3); }
-    .done::before { content: ""; width: 14px; height: 14px; border-radius: 4px; border: 2px solid #C5CEE0; }
+    .done { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; color: var(--ink-3);
+      transition: background-color var(--m-base), border-color var(--m-base), color var(--m-base), transform var(--m-fast) var(--m-ease-out); }
+    .done:active { transform: scale(.96); }
+    .done::before { content: ""; width: 14px; height: 14px; border-radius: 4px; border: 2px solid #C5CEE0; transition: background-color var(--m-base), border-color var(--m-base); }
+    .done.g-pop::before { animation: gPop var(--m-slow) var(--m-ease-spring); } /* 勾上时小方块弹一下 */
     .done.is-on { background: var(--green-soft); border-color: transparent; color: var(--green); font-weight: 700; }
     .done.is-on::before { background: var(--green); border-color: var(--green); box-shadow: inset 0 0 0 2px var(--green-soft); }
     .step__b { display: none; margin: 12px 0 0 46px; }
@@ -118,7 +145,10 @@
     .box li { margin: 3px 0; }
     .box--say { background: #F7F5FF; border-color: #E6E1FF; }
     .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-    .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap;
+      transition: border-color var(--m-fast), color var(--m-fast), filter var(--m-fast), box-shadow var(--m-base) var(--m-ease-out), transform var(--m-fast) var(--m-ease-out); }
+    .btn:active { transform: scale(.97); }
+    @media (hover: hover) { .btn--go:hover, .btn--ext:hover { transform: translateY(-1px); } .btn--go:hover { box-shadow: 0 8px 16px rgba(47, 120, 250, .32); } .btn--go:active, .btn--ext:active { transform: scale(.97); } }
     .btn:hover { border-color: var(--blue); color: var(--blue-ink); }
     .btn--go { background: linear-gradient(90deg, #5A97FC, #2F76F9); border-color: transparent; color: #fff; box-shadow: 0 4px 10px rgba(47, 120, 250, .25); }
     .btn--go:hover { color: #fff; filter: brightness(1.05); }
@@ -127,13 +157,18 @@
     .btn--ext { background: #16203A; border-color: transparent; color: #fff; }
     .btn--ext:hover { color: #fff; filter: brightness(1.2); }
     .copy { display: grid; gap: 6px; margin-top: 10px; }
-    .copy button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 10px; border-radius: 10px; border: 1px dashed #B9C9EC; background: #F7FAFF; font-size: 13px; }
+    .copy button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 10px; border-radius: 10px; border: 1px dashed #B9C9EC; background: #F7FAFF; font-size: 13px; transition: border-color var(--m-fast), background-color var(--m-base), transform var(--m-fast) var(--m-ease-out); }
+    .copy button:active { transform: scale(.99); }
+    .copy button.is-ok { background: #F2FBF6; }
+    .copy button.is-ok::before { animation: gPop var(--m-slow) var(--m-ease-spring); }
     .copy button::before { content: "复制"; flex: none; font-size: 11px; font-weight: 700; color: var(--blue-ink); background: var(--blue-soft); border-radius: 6px; padding: 1px 6px; }
     .copy button.is-ok::before { content: "已复制"; color: var(--green); background: var(--green-soft); }
     .copy button:hover { border-color: var(--blue); }
 
     .shots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
-    .shots button { padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; text-align: left; }
+    .shots button { padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; text-align: left; transition: transform var(--m-base) var(--m-ease-out), box-shadow var(--m-base) var(--m-ease-out); }
+    @media (hover: hover) { .shots button:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(70, 110, 190, .16); } }
+    .shots button:active { transform: scale(.97); }
     .shots img { display: block; width: 100%; aspect-ratio: 390 / 600; object-fit: cover; object-position: top; }
     .shots span { display: block; padding: 5px 8px; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -145,6 +180,8 @@
     .purl { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-3); max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .phone { position: relative; border-radius: 34px; padding: 9px; background: #0F1424; box-shadow: 0 18px 40px rgba(25, 45, 100, .28), inset 0 0 0 1.5px #2B3350; flex: none; }
     .phone__screen { position: relative; overflow: hidden; border-radius: 26px; background: #EEF3FE; }
+    .phone__screen::after { content: ""; position: absolute; inset: 0; background: rgba(238, 243, 254, .85); opacity: 0; pointer-events: none; }
+    .phone__screen.g-nav::after { animation: gFlash var(--m-slow) var(--m-ease-out); }
     .phone__screen iframe { position: absolute; left: 0; top: 0; width: 390px; height: 844px; border: 0; transform-origin: 0 0; background: #EEF3FE; }
     .pnav { display: flex; gap: 8px; width: 100%; }
     .pnav .btn { flex: 1; justify-content: center; height: 38px; font-size: 13.5px; }
@@ -153,7 +190,10 @@
 
     /* 弹层 */
     .modal { position: fixed; inset: 0; background: rgba(15, 20, 36, .55); display: none; align-items: center; justify-content: center; z-index: 50; padding: 30px; }
-    .modal.is-on { display: flex; }
+    .modal.is-on { display: flex; animation: gFade var(--m-base) var(--m-ease-out); }
+    .modal.is-on .modal__in { animation: gPopIn 320ms var(--m-ease-spring); }
+    .modal.is-closing { pointer-events: none; animation: gFadeOut var(--m-fast) var(--m-ease-in) forwards; }
+    .modal.is-closing .modal__in { animation: gPopOut var(--m-fast) var(--m-ease-in) forwards; }
     .modal__in { position: relative; background: #fff; border-radius: 18px; width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; box-shadow: 0 30px 60px rgba(0, 0, 0, .3); }
     .modal__h { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
     .modal__h b { flex: 1; font-size: 15px; }
@@ -169,8 +209,8 @@
     .md pre { background: #16203A; color: #D6E2FF; border-radius: 12px; padding: 12px 14px; overflow: auto; font: 12px/1.5 ui-monospace, Menlo, monospace; }
     .md pre code { background: none; padding: 0; color: inherit; }
     .md blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--blue); background: #F4F8FF; border-radius: 0 8px 8px 0; color: var(--ink-2); }
-    .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(20px); opacity: 0; background: #16203A; color: #fff; padding: 9px 16px; border-radius: 12px; font-size: 13px; transition: .2s; pointer-events: none; z-index: 60; }
-    .toast.is-on { opacity: 1; transform: translateX(-50%); }
+    .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(20px) scale(.96); opacity: 0; background: #16203A; color: #fff; padding: 9px 16px; border-radius: 12px; font-size: 13px; transition: opacity var(--m-fast) var(--m-ease-in), transform var(--m-fast) var(--m-ease-in); pointer-events: none; z-index: 60; }
+    .toast.is-on { opacity: 1; transform: translateX(-50%); transition: opacity var(--m-base) var(--m-ease-out), transform var(--m-slow) var(--m-ease-spring); }
 
     @media (max-width: 1100px) {
       body { overflow: auto; }
@@ -180,7 +220,27 @@
       .shots { grid-template-columns: repeat(3, 1fr); }
       .top { flex-wrap: wrap; height: auto; padding-top: 10px; padding-bottom: 10px; }
     }
-    @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+    /* ---------- 动效 ----------
+       入场类（g-in / g-grow）只在切换题目或打开页面时由 JS 加上；标记「已演示」原地更新，不重绘、不重播。
+       关键帧终点都是元素本来的样子，动画没播也不会留下看不见的元素。 */
+    @keyframes gRise { from { opacity: 0; transform: translateY(10px); } }
+    @keyframes gGrowX { from { transform: scaleX(0); } }
+    @keyframes gFade { from { opacity: 0; } }
+    @keyframes gFadeOut { to { opacity: 0; } }
+    @keyframes gPopIn { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+    @keyframes gPopOut { to { opacity: 0; transform: translateY(6px) scale(.97); } }
+    @keyframes gPop { 40% { transform: scale(1.3); } }
+    @keyframes gFlash { from { opacity: 1; } }
+    @keyframes gBreath { 50% { opacity: .35; transform: scale(.8); } }
+    .g-in { animation: gRise var(--m-slow) var(--m-ease-out) backwards; }
+    .g-grow { animation: gGrowX .7s var(--m-ease-out) backwards; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+      .step.is-on .step__no { transform: none; }
+      .btn:active, .tab:active, .done:active, .shots button:active, .timer button:active { transform: none; }
+    }
+    /* 动效总开关（自动化测试 / ?motion=off）：全部不播 */
+    html.m-off *, html.m-off *::before, html.m-off *::after { animation: none !important; transition: none !important; }
   </style>
 </head>
 <body>
@@ -462,15 +522,72 @@
     function doneKey(t, s) { return t.id + '-' + s.n; }
     function toast(msg) { var el = $('toast'); el.textContent = msg; el.classList.add('is-on'); clearTimeout(toast.t); toast.t = setTimeout(function () { el.classList.remove('is-on'); }, 1600); }
 
+    /* ---------- 动效 ----------
+       开关：<html class="m-off">（webdriver / ?motion=off）或系统「减弱动态效果」时不加动效类。
+       入场只在打开页面、切换题目时播；标记「已演示」原地更新，不重绘也不重播。 */
+    var RM = window.matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    function motionOn() { return !document.documentElement.classList.contains('m-off') && !(RM && RM.matches); }
+    var MQ = (/[?&]motion=(on|off)\b/.exec(location.search) || [''])[0].replace(/^\?/, '&'); // 手机页沿用同一个动效开关
+    function animIn(el, cls, delay) {
+      if (!el) return;
+      el.classList.add(cls);
+      if (delay) el.style.animationDelay = Math.round(delay) + 'ms';
+      el.addEventListener('animationend', function done(e) {
+        if (e.target !== el) return;
+        el.classList.remove(cls); el.style.animationDelay = '';
+        el.removeEventListener('animationend', done);
+      });
+    }
+    function replay(el, cls) {
+      if (!el || !motionOn()) return;
+      el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+      el.addEventListener('animationend', function done() { el.classList.remove(cls); el.removeEventListener('animationend', done); });
+    }
+    // 左侧卡片依次上浮（最多错开 8 个），验收标准的分值条从左边长出来
+    function enterLeft() {
+      if (!motionOn()) return;
+      var items = [];
+      Array.prototype.forEach.call($('left').children, function (el) {
+        if (el.classList.contains('grid2')) Array.prototype.forEach.call(el.children, function (c) { items.push(c); });
+        else items.push(el);
+      });
+      items.forEach(function (el, i) { animIn(el, 'g-in', Math.min(i, 8) * 40); });
+      Array.prototype.forEach.call(document.querySelectorAll('#left .crit__l span i'), function (el, i) { animIn(el, 'g-grow', 180 + Math.min(i, 8) * 40); });
+    }
+
     /* ---------- 渲染 ---------- */
+    // 题目切换只建一次，之后原地更新：选中底色淡入淡出、进度条平滑增长（重建的话过渡播不出来）
     function renderTabs() {
-      $('tabs').innerHTML = TASKS.map(function (t, i) {
+      var box = $('tabs');
+      if (box.children.length !== TASKS.length) {
+        box.innerHTML = TASKS.map(function (t, i) {
+          return '<button type="button" class="tab" data-task="' + t.id + '" title="快捷键 ' + (i + 1) + '">' +
+            '<span class="tab__no">#' + t.id + '</span><span><span class="tab__t">' + esc(t.short) + '</span>' +
+            '<span class="tab__m"></span><span class="tab__bar"><span></span></span></span></button>';
+        }).join('');
+      }
+      TASKS.forEach(function (t, i) {
+        var el = box.children[i];
         var n = t.steps.filter(function (s) { return st.done[doneKey(t, s)]; }).length;
-        return '<button type="button" class="tab' + (t.id === st.task ? ' is-on' : '') + '" data-task="' + t.id + '" title="快捷键 ' + (i + 1) + '">' +
-          '<span class="tab__no">#' + t.id + '</span><span><span class="tab__t">' + esc(t.short) + '</span>' +
-          '<span class="tab__m">' + t.level + ' · ' + t.score + ' 分 · 已演示 ' + n + '/' + t.steps.length + '</span>' +
-          '<span class="tab__bar"><span style="width:' + Math.round(n / t.steps.length * 100) + '%"></span></span></span></button>';
-      }).join('');
+        el.classList.toggle('is-on', t.id === st.task);
+        el.querySelector('.tab__m').textContent = t.level + ' · ' + t.score + ' 分 · 已演示 ' + n + '/' + t.steps.length;
+        el.querySelector('.tab__bar span').style.transform = 'scaleX(' + (n / t.steps.length).toFixed(4) + ')';
+      });
+    }
+
+    function updateDone() {
+      var t = task(), doneCrit = {};
+      t.steps.forEach(function (s) { if (st.done[doneKey(t, s)]) (s.crit || []).forEach(function (c) { doneCrit[c] = true; }); });
+      Array.prototype.forEach.call(document.querySelectorAll('#left .crit__l'), function (el, i) { el.classList.toggle('is-done', !!doneCrit[i]); });
+      Array.prototype.forEach.call(document.querySelectorAll('#left [data-done]'), function (b) {
+        var on = !!st.done[b.getAttribute('data-done')];
+        if (b.classList.contains('is-on') === on) return;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on);
+        b.textContent = on ? '已演示' : '标记已演示';
+        if (on) replay(b, 'g-pop');
+      });
+      renderTabs();
     }
 
     function routeBtn(r, i, si) {
@@ -525,9 +642,10 @@
 
     /* ---------- 手机 ---------- */
     var phone = { as: 'xiaohe', hash: '/tt' };
-    function appUrl(as, hash) { return 'index.html?as=' + encodeURIComponent(as) + '#' + hash; }
+    function appUrl(as, hash) { return 'index.html?as=' + encodeURIComponent(as) + MQ + '#' + hash; }
     function showInPhone(as, hash, force) {
       var f = $('app'), same = phone.as === as && f.getAttribute('src');
+      if (phone.as !== as || phone.hash !== hash || force) replay($('screen'), 'g-nav'); // 换页时屏幕轻闪一下
       phone.as = as; phone.hash = hash;
       $('who').value = as;
       $('purl').textContent = WHO[as] + ' · #' + hash;
@@ -564,6 +682,7 @@
       $('timer').classList.toggle('is-warn', !neg && s <= 60);
       $('timer').classList.toggle('is-over', neg);
       $('timerGo').textContent = timer.run ? '❚❚' : '▶';
+      $('timer').classList.toggle('is-run', timer.run);
     }
     function toggleTimer() {
       timer.run = !timer.run;
@@ -609,7 +728,10 @@
       closeList();
       return out.join('\n');
     }
+    var modalTimer = 0;
     function openModal(title, path, html, isImg) {
+      clearTimeout(modalTimer);
+      $('modal').classList.remove('is-closing');
       $('modalT').textContent = title;
       $('modalOpen').href = encodeURI(path);
       $('modalB').className = 'modal__b' + (isImg ? ' is-img' : ' md');
@@ -617,7 +739,14 @@
       $('modal').classList.add('is-on');
       $('modalX').focus();
     }
-    function closeModal() { $('modal').classList.remove('is-on'); }
+    // 关闭：先快速退场再隐藏（动效关闭时直接隐藏）
+    function closeModal() {
+      var m = $('modal');
+      if (!m.classList.contains('is-on') || m.classList.contains('is-closing')) return;
+      if (!motionOn()) { m.classList.remove('is-on'); return; }
+      m.classList.add('is-closing');
+      modalTimer = setTimeout(function () { m.classList.remove('is-on', 'is-closing'); }, 150);
+    }
     function openDoc(path) {
       var name = path.split('/').pop();
       if (/\.(pdf|svg)$/i.test(path)) { window.open(encodeURI(path), '_blank', 'noopener'); return; }
@@ -635,6 +764,7 @@
       st.task = id; save();
       if (!timer.run) resetTimer();
       renderTabs(); renderLeft(); $('left').scrollTop = 0; openStep(stepIdx(task()), false);
+      enterLeft();
     }
     function move(d) {
       var t = task(), i = stepIdx(t) + d, ti = TASKS.indexOf(t);
@@ -654,7 +784,7 @@
       else if (el.hasAttribute('data-done')) {
         var k = el.getAttribute('data-done');
         st.done[k] = !st.done[k]; save();
-        var keep = $('left').scrollTop; renderTabs(); renderLeft(); $('left').scrollTop = keep;
+        updateDone(); // 原地更新，不重绘左侧（滚动位置与动画都不受影响）
       } else if (el.hasAttribute('data-route')) {
         var p = el.getAttribute('data-route').split(':'), si = +p[0], r = t.steps[si].routes[+p[1]];
         if (stepIdx(t) !== si) openStep(si, false);
@@ -697,7 +827,7 @@
     addEventListener('resize', fit);
 
     /* ---------- 服务状态 ---------- */
-    function pill(id, ok, text) { var el = $(id); el.className = 'pill ' + (ok ? 'pill--ok' : 'pill--warn'); el.lastElementChild.textContent = text; }
+    function pill(id, ok, text) { var el = $(id); el.className = 'pill ' + (ok ? 'pill--ok' : 'pill--warn'); el.lastElementChild.textContent = text; replay(el, 'g-pop'); }
     fetch('/api/ai/health').then(function (r) { return r.json(); }).then(function (j) {
       if (j && j.configured) pill('aiPill', true, 'SAIG 已连接 · ' + (j.model || ''));
       else pill('aiPill', false, '模型未配置 · 检查 .env 里的 SAIG Key');
@@ -709,6 +839,12 @@
 
     renderTabs(); renderLeft(); fit(); tick();
     openStep(stepIdx(task()), false);
+    // 打开页面：题目卡依次浮上来，左侧内容跟着依次出现，右侧手机上浮
+    if (motionOn()) {
+      Array.prototype.forEach.call($('tabs').children, function (el, i) { animIn(el, 'g-in', Math.min(i, 8) * 40); });
+      animIn($('right'), 'g-in', 120);
+      enterLeft();
+    }
   })();
   </script>
 </body>

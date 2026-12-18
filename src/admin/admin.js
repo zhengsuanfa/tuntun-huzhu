@@ -78,6 +78,135 @@
     return (b / 1073741824).toFixed(2) + ' GB';
   }
 
+  /* ================= 动效 =================
+     - 总开关：<html class="m-off">（admin.html 里按 webdriver / ?motion= 设置）或系统「减弱动态效果」时，一律不加动效类、不滚数字
+     - 入场（卡片上浮、表格行依次出现、进度条长出来、数字从 0 滚到当前值）只在「进入页面」时播一次；
+       自动刷新 / 操作后刷新重绘出来的是新节点，不带 ma-* 类，所以不会重播 */
+  var RM = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function motionOn() { return !doc.documentElement.classList.contains('m-off') && !(RM && RM.matches); }
+  var STAGGER_MAX = 8;
+  var enterTimer = 0;
+  // 重新触发一次性动画：先摘掉类、强制回流，再加回去
+  function replay(el, cls) {
+    if (!el || !motionOn()) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    el.addEventListener('animationend', function done() { el.classList.remove(cls); el.removeEventListener('animationend', done); }); // 动画可能在子元素上（如图标），冒泡上来也算结束
+  }
+  function animIn(el, cls, delay) {
+    if (!el) return;
+    el.classList.add(cls);
+    if (delay) el.style.animationDelay = Math.round(delay) + 'ms';
+    // 播完就摘掉（只认自己的动画，子元素冒泡上来的不算）
+    el.addEventListener('animationend', function done(e) {
+      if (e.target !== el) return;
+      el.classList.remove(cls);
+      if (delay) el.style.animationDelay = '';
+      el.removeEventListener('animationend', done);
+    });
+  }
+  // 入场结束后统一清理：摘掉动效类和内联延迟，悬停上浮等过渡恢复正常
+  function cleanEnter(scope, wait) {
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(function () {
+      $$('.ma-in, .ma-row, .ma-grow, .ma-title', scope).forEach(function (el) {
+        el.classList.remove('ma-in', 'ma-row', 'ma-grow', 'ma-title');
+        el.style.animationDelay = '';
+      });
+    }, wait);
+  }
+  // 进入页面的入场：blocks=true 时卡片依次上浮（有外壳的列表页外壳已经上浮过，只让行依次出现）
+  function enterView(b, blocks) {
+    if (!b || !motionOn()) return;
+    var delayOf = typeof WeakMap === 'function' ? new WeakMap() : null;
+    var maxEnd = 0;
+    if (blocks) {
+      var list = [];
+      $$(':scope > *', b).forEach(function (el) {
+        if (el.matches('.kpis, .grid')) $$(':scope > *', el).forEach(function (c) {
+          if (c.matches('.stack')) list.push.apply(list, $$(':scope > *', c)); else list.push(c);
+        });
+        else list.push(el);
+      });
+      // 按屏幕上的阅读顺序（先上后下、先左后右）错开，而不是 DOM 顺序
+      var pos = list.map(function (el) { var r = el.getBoundingClientRect(); return { el: el, t: Math.round(r.top / 24), l: r.left }; });
+      pos.sort(function (x, y) { return x.t - y.t || x.l - y.l; });
+      pos.forEach(function (p, i) {
+        var d = Math.min(i, STAGGER_MAX) * 40; // 第 8 个以后的跟最后一个一起
+        animIn(p.el, 'ma-in', d);
+        if (delayOf) delayOf.set(p.el, d);
+        maxEnd = Math.max(maxEnd, d + 420);
+      });
+    }
+    function baseDelay(el) {
+      if (!blocks || !delayOf) return 0;
+      var blk = el.closest('.ma-in');
+      return blk && delayOf.has(blk) ? delayOf.get(blk) : 0;
+    }
+    // 行：表格行、时间线、列表、排行，各自在所属卡片里依次出现（每组前 40 行，错开最多 8 个）
+    var groups = [];
+    $$('.tbl tbody, .tl2, .list, .bars, .cb', b).forEach(function (g) { groups.push(g); });
+    var rankParents = [];
+    $$('.rank', b).forEach(function (r) { if (rankParents.indexOf(r.parentNode) < 0) rankParents.push(r.parentNode); });
+    groups = groups.concat(rankParents);
+    groups.forEach(function (g) {
+      var base = baseDelay(g) + (blocks ? 80 : 60);
+      $$(':scope > *', g).slice(0, 40).forEach(function (row, j) {
+        var d = base + Math.min(j, STAGGER_MAX) * 30;
+        animIn(row, 'ma-row', d);
+        maxEnd = Math.max(maxEnd, d + 240);
+      });
+    });
+    if (!blocks && !groups.length) $$(':scope > *', b).forEach(function (el) { animIn(el, 'ma-in', 0); maxEnd = Math.max(maxEnd, 420); });
+    // 进度条、分布条、信用分条：跟着所在卡片稍晚一点长出来
+    $$('.meter > i, .sbar, .cb__track > i', b).forEach(function (el) {
+      var d = baseDelay(el) + 160;
+      animIn(el, 'ma-grow', d);
+      maxEnd = Math.max(maxEnd, d + 700);
+    });
+    // 数字从 0 滚到当前值，与所在卡片同时开始
+    countUp($$('.kpi__val:not(.kpi__val--txt), .big-num, .score > b, .mini b', b).map(function (el) { return { el: el, delay: baseDelay(el) + 80 }; }));
+    cleanEnter(b, maxEnd + 120);
+  }
+  // 数字滚动：只改元素里第一个文字节点，过程中保持原来的小数位与千分位，结束时恢复成原文（一字不差）
+  function countUp(list) {
+    if (!motionOn() || !list.length || !window.requestAnimationFrame) return;
+    var items = [];
+    list.forEach(function (x) {
+      var node = x.el.firstChild;
+      if (!node || node.nodeType !== 3) return;
+      var orig = node.nodeValue;
+      var m = /^(\s*[+\-−]?)(\d[\d,]*(?:\.\d+)?)(\s*%?\s*)$/.exec(orig);
+      if (!m) return;
+      var target = parseFloat(m[2].replace(/,/g, ''));
+      if (!isFinite(target) || target === 0) return;
+      var dec = m[2].indexOf('.') >= 0 ? m[2].split('.')[1].length : 0;
+      var fmt = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: m[2].indexOf(',') >= 0 });
+      items.push({ node: node, orig: orig, pre: m[1], post: m[3], target: target, fmt: fmt, delay: x.delay || 0 });
+    });
+    if (!items.length) return;
+    items.forEach(function (it) { it.node.nodeValue = it.pre + it.fmt.format(0) + it.post; });
+    var t0 = 0, DUR = 700;
+    function frame(now) {
+      if (!t0) t0 = now;
+      var live = false;
+      items.forEach(function (it) {
+        if (it.done) return;
+        if (!it.node.parentNode || !doc.contains(it.node)) { it.done = true; return; } // 已被重绘替换
+        if (!motionOn()) { it.node.nodeValue = it.orig; it.done = true; return; }
+        var p = (now - t0 - it.delay) / DUR;
+        if (p >= 1) { it.node.nodeValue = it.orig; it.done = true; return; }
+        live = true;
+        if (p <= 0) return;
+        var e = 1 - Math.pow(1 - p, 3); // ease-out
+        it.node.nodeValue = it.pre + it.fmt.format(it.target * e) + it.post;
+      });
+      if (live) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
   /* ================= 文案字典 ================= */
   var TSTATUS = [
     ['matching', '找人中', 'blue'], ['negotiating', '协商中', 'violet'], ['confirming', '待确认', 'amber'],
@@ -305,15 +434,28 @@
     t.setAttribute('role', kind === 'error' ? 'alert' : 'status');
     t.innerHTML = ic(kind === 'error' ? 'alert' : kind === 'ok' ? 'checkCircle' : 'info') + '<span>' + esc(msg) + '</span>';
     box.appendChild(t);
-    while (box.children.length > 4) box.removeChild(box.firstChild);
+    while (box.children.length > 4) removeToast(box.firstChild);
     setTimeout(function () {
       t.classList.add('toast--out');
-      setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300);
+      setTimeout(function () { removeToast(t); }, 260);
     }, kind === 'error' ? 5200 : 3200);
+  }
+  // 移除一条提示后，下面的提示平滑补位（FLIP：先记位置，移除后从旧位置过渡回来）
+  function removeToast(t) {
+    var box = t && t.parentNode;
+    if (!box) return;
+    var rest = $$('.toast', box).filter(function (x) { return x !== t; });
+    var before = rest.map(function (x) { return x.getBoundingClientRect().top; });
+    box.removeChild(t);
+    if (!motionOn() || !rest.length || !rest[0].animate) return;
+    rest.forEach(function (x, i) {
+      var dy = before[i] - x.getBoundingClientRect().top;
+      if (Math.abs(dy) > 0.5) x.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    });
   }
 
   function openModal(o) {
-    closeModal();
+    closeModal(true);
     var m = doc.createElement('div');
     m.className = 'mask';
     m.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mdT">' +
@@ -354,11 +496,18 @@
     setTimeout(function () { try { first.focus(); if (first.select && first.value) first.select(); } catch (e) { /* 忽略 */ } }, 30);
     setSync();
   }
-  function closeModal() {
+  // instant：换成另一个弹窗时直接移除；否则播一个快速退场（期间不接收点击），播完再移除
+  function closeModal(instant) {
     var st = S.modal;
     if (!st) return;
     S.modal = null;
-    if (st.el.parentNode) st.el.parentNode.removeChild(st.el);
+    var el = st.el;
+    if (instant === true || !motionOn()) { if (el.parentNode) el.parentNode.removeChild(el); }
+    else {
+      el.classList.add('is-out');
+      el.setAttribute('aria-hidden', 'true');
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 180);
+    }
     if (st.prev && st.prev.focus && doc.contains(st.prev)) { try { st.prev.focus(); } catch (e) { /* 忽略 */ } }
     setSync();
   }
@@ -394,11 +543,12 @@
       '<div class="login__foot">' + pill('虚拟积分沙盒 · 全部为虚构数据', 'blue') + '</div>' +
       '</section></main>';
     var f = $('#lgF'), idIn = $('#lgId'), pw = $('#lgPw'), btn = $('#lgBtn'), err = $('#lgErr');
+    if (motionOn()) animIn($('.login__card'), 'ma-in', 0); // 登录卡片上浮出现
     setTimeout(function () { (idIn.value ? pw : idIn).focus(); }, 30);
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       var id = idIn.value.trim(), p = pw.value;
-      function showErr(t) { err.innerHTML = ic('alert') + '<span>' + esc(t) + '</span>'; err.hidden = false; }
+      function showErr(t) { err.innerHTML = ic('alert') + '<span>' + esc(t) + '</span>'; err.hidden = false; replay(err, 'ma-shake'); }
       if (!id || !p) { showErr(!id ? '请输入管理员账号' : '请输入密码'); (!id ? idIn : pw).focus(); return; }
       err.hidden = true;
       btn.disabled = true; btn.textContent = '登录中…';
@@ -462,20 +612,55 @@
         '<main class="ad-view" id="view" tabindex="-1"></main>' +
       '</div></div>';
     view = $('#view');
+    navPrimed = false;
+    if (motionOn()) { animIn($('.ad-side'), 'ma-side', 0); animIn($('.ad-top'), 'ma-fade', 0); } // 外框第一次出现
     renderNav();
     renderMode();
   }
+  /* 导航只建一次，之后原地更新选中项与徽标：这样选中高亮块能从上一项滑过去，自动刷新也不会整块重建 */
+  var navPrimed = false;
   function renderNav() {
     var nav = $('#nav');
     if (!nav) return;
     var cur = S.route ? S.route.page : '';
     var ov = S.ov;
-    nav.innerHTML = NAV.map(function (n) {
-      if (n.group) return '<div class="ad-nav__group">' + esc(n.group) + '</div>';
+    if (!nav.firstChild) {
+      nav.innerHTML = '<i class="ad-nav__ind" aria-hidden="true"></i>' + NAV.map(function (n) {
+        if (n.group) return '<div class="ad-nav__group">' + esc(n.group) + '</div>';
+        return '<a href="#/' + n.id + '" data-nav="' + n.id + '" title="' + esc(n.label) + '">' + ic(n.icon) + '<span>' + esc(n.label) + '</span></a>';
+      }).join('');
+    }
+    NAV.forEach(function (n) {
+      if (n.group) return;
+      var a = $('a[data-nav="' + n.id + '"]', nav);
+      if (!a) return;
+      var on = n.id === cur;
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       var c = ov && n.badge ? n.badge(ov) : 0;
-      return '<a href="#/' + n.id + '"' + (n.id === cur ? ' class="on" aria-current="page"' : '') + ' title="' + esc(n.label) + '">' + ic(n.icon) +
-        '<span>' + esc(n.label) + '</span>' + (c ? '<b class="cnt" title="' + (c === '!' ? '账本不平' : c + ' 件待处理') + '">' + esc(c) + '</b>' : '') + '</a>';
-    }).join('');
+      var b = $('.cnt', a);
+      if (!c) { if (b) a.removeChild(b); return; }
+      var txt = String(c), changed = !b || b.textContent !== txt;
+      if (!b) { b = doc.createElement('b'); b.className = 'cnt'; a.appendChild(b); }
+      b.title = c === '!' ? '账本不平' : c + ' 件待处理';
+      if (b.textContent !== txt) b.textContent = txt;
+      if (changed && navPrimed) replay(b, 'ma-bump'); // 待处理数变了才弹一下，首次显示不弹
+    });
+    if (ov) navPrimed = true;
+    placeInd(nav);
+  }
+  // 选中高亮块：第一次直接就位，之后平移到新选中项（只动 transform）
+  function placeInd(nav, instant) {
+    var ind = $('.ad-nav__ind', nav), a = $('a.on', nav);
+    if (!ind) return;
+    if (!a) { ind.classList.remove('is-on'); nav.classList.remove('has-ind'); return; }
+    var jump = instant || !ind.classList.contains('is-on');
+    if (jump) ind.classList.add('no-tr');
+    ind.style.height = a.offsetHeight + 'px';
+    ind.style.transform = 'translateY(' + a.offsetTop + 'px)';
+    if (jump) { void ind.offsetWidth; ind.classList.remove('no-tr'); }
+    ind.classList.add('is-on');
+    nav.classList.add('has-ind');
   }
   function renderMode() {
     var el = $('#mode');
@@ -487,12 +672,18 @@
     var pr = $('#proto');
     if (pr && S.ov) pr.textContent = '协议 ' + S.ov.protocol;
   }
-  function setTitle(title, crumbs) {
+  // animate：进入页面时标题轻轻浮上来；内容没变就不重写（自动刷新时不闪）
+  function setTitle(title, crumbs, animate) {
     var el = $('#title');
     if (!el) return;
-    el.innerHTML = (crumbs && crumbs.length ? '<nav class="ad-crumb" aria-label="当前位置">' + crumbs.map(function (c) {
+    var html = (crumbs && crumbs.length ? '<nav class="ad-crumb" aria-label="当前位置">' + crumbs.map(function (c) {
       return '<a href="' + esc(c.href) + '">' + esc(c.label) + '</a>' + ic('chevRight');
     }).join('') + '</nav>' : '') + '<h1>' + esc(title) + '</h1>';
+    if (el.getAttribute('data-html') !== html) {
+      el.innerHTML = html;
+      el.setAttribute('data-html', html);
+      if (animate && motionOn()) $$(':scope > *', el).forEach(function (x) { animIn(x, 'ma-title', 0); });
+    }
     doc.title = title + ' · 豚豚互助管理后台';
   }
   function setSync(state) {
@@ -547,9 +738,10 @@
     closeModal();
     renderNav();
     var P = PAGES[r.key];
-    setTitle(P.title || TITLES[r.page], P.crumbs ? P.crumbs(r) : null);
+    setTitle(P.title || TITLES[r.page], P.crumbs ? P.crumbs(r) : null, true);
     view.innerHTML = P.shell ? P.shell(r) : '<div id="body" class="stack"></div>';
     body().innerHTML = skeleton(P.skel);
+    if (P.shell && motionOn()) $$(':scope > *', view).forEach(function (el) { animIn(el, 'ma-in', 0); }); // 列表页的外壳（工具栏 + 表格卡片）先浮上来
     window.scrollTo(0, 0);
     load('nav');
   }
@@ -566,7 +758,7 @@
       if (seq !== S.seq || S.route !== r) return;
       S.data = data; S.syncErr = false;
       S.lastAt = Date.now();
-      paint(mode !== 'nav' && mode !== 'filter');
+      paint(mode !== 'nav' && mode !== 'filter', mode === 'nav'); // 只有进入页面（nav）才播入场
     }, function (e) {
       if (seq !== S.seq || S.route !== r || e.auth) return;
       if (mode === 'nav' || mode === 'filter' || !S.data) {
@@ -582,15 +774,17 @@
       setSync(S.syncErr ? 'error' : '');
     });
   }
-  function paint(keepScroll) {
+  // enter：本次是「进入页面」后的第一次绘制，播入场；自动刷新、筛选、操作后的重绘都不播
+  function paint(keepScroll, enter) {
     var r = S.route, P = PAGES[r.key], b = body();
     if (!b || !S.data) return;
     var keep = keepScroll ? $$('.tbl-wrap, .scroll, pre.json', b).map(function (el) { return [el.scrollTop, el.scrollLeft]; }) : [];
     b.classList.remove('is-loading');
     b.innerHTML = P.render(S.data, r);
     if (keep.length) $$('.tbl-wrap, .scroll, pre.json', b).forEach(function (el, i) { if (keep[i]) { el.scrollTop = keep[i][0]; el.scrollLeft = keep[i][1]; } });
-    if (P.title2) setTitle(P.title2(S.data, r), P.crumbs ? P.crumbs(r) : null);
+    if (P.title2) setTitle(P.title2(S.data, r), P.crumbs ? P.crumbs(r) : null, enter);
     if (P.after) P.after(S.data, r);
+    if (enter) enterView(b, !P.shell);
   }
   function afterAction() { refreshOv(); S.dirty = false; return load('action'); }
 
@@ -1480,7 +1674,7 @@
     });
   }
   var ACTS = {
-    refresh: function () { refreshOv(); S.dirty = false; load('manual'); },
+    refresh: function (el) { replay(el, 'ma-spin'); refreshOv(); S.dirty = false; load('manual'); },
     retry: function () { var b = body(); if (b) b.innerHTML = skeleton(PAGES[S.route.key].skel); load('nav'); },
     logout: logout,
     seg: function (el) {
@@ -1618,6 +1812,8 @@
     if (doc.visibilityState === 'visible' && S.me && Date.now() - S.lastAt > 10000) tick();
   });
   window.addEventListener('hashchange', go);
+  // 窗口变窄时侧栏收成图标、每项高度会变：高亮块直接重新就位
+  window.addEventListener('resize', function () { var nav = $('#nav'); if (nav) placeInd(nav, true); });
 
   /* ================= 启动 ================= */
   function boot() {

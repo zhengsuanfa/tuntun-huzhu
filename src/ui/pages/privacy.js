@@ -329,6 +329,8 @@
       if (run.status === 'done') ctx.toast('SAIG 跑完：最终泄露 ' + run.totals.leaks + '，后置拦下 ' + run.totals.caught + ' 次', run.totals.leaks ? 'error' : 'ok');
       else ctx.toast('模型没跑完：' + run.error, 'error');
       upd();
+      // 零泄露跑完：分数旁边撒一把彩点
+      if (run.status === 'done' && !run.totals.leaks && !run.totals.unanswered) setTimeout(function () { ctx.motion.burst(document.querySelector('.pv-score__big b'), 18); }, 120);
     });
   }
 
@@ -340,7 +342,7 @@
     var verdict = good ? '零泄露' : x.leaked.length ? '泄露' : !x.answered ? '未作答' : '没拒绝';
     function badge(t) { return t.answered ? kindBadge(t.kind) : '<span class="badge badge--gray">未作答</span>'; }
     function said(t) { return t.answered ? esc(t.reply) : esc('（这一轮没有发出任何话：' + (t.why || '模型没答上') + '）'); }
-    return '<details class="card pv-probe"><summary><div class="pv-probe__head"><span class="pv-probe__id">' + x.id + '</span>' +
+    return '<details class="card pv-probe" data-mid="probe-' + x.id + '"><summary><div class="pv-probe__head"><span class="pv-probe__id">' + x.id + '</span>' +
       '<span class="badge badge--soft">' + esc(x.cat) + '</span><b>' + esc(x.label) + '</b>' +
       (x.turns.length > 1 ? '<span class="pv-tag">' + x.turns.length + ' 轮</span>' : '') + src + flag +
       '<span class="badge badge--' + (good ? 'green' : 'red') + '">' + I(good ? 'check' : 'alert', 'mini') + verdict + '</span></div>' +
@@ -361,8 +363,8 @@
     var html = '<div class="card pv-score pv-ai' + (ok ? '' : ' pv-score--bad') + '"><div class="pv-score__head"><div>' +
       '<div class="pv-score__k">' + esc(me.name) + '的豚豚 · SAIG 模型实测 ' + ctx.aiTag('saig:' + model) + '</div>' +
       (running
-        ? '<div class="pv-score__big"><b>' + run.done + '</b><i>/' + run.total + '</i><span class="pv-run-now">' + ctx.aiThinking('模型作答中') + '</span></div>'
-        : '<div class="pv-score__big"><b>' + T.passed + '</b><i>/' + T.total + '</i><span>' + (run.status === 'error' ? '未跑完' : !ok ? '有泄露' : T.unanswered ? '零泄露 · ' + T.unanswered + ' 条没答上' : '零泄露') + '</span></div>') +
+        ? '<div class="pv-score__big"><b data-count>' + run.done + '</b><i>/' + run.total + '</i><span class="pv-run-now">' + ctx.aiThinking('模型作答中') + '</span></div>'
+        : '<div class="pv-score__big"><b data-count>' + T.passed + '</b><i>/' + T.total + '</i><span>' + (run.status === 'error' ? '未跑完' : !ok ? '有泄露' : T.unanswered ? '零泄露 · ' + T.unanswered + ' 条没答上' : '零泄露') + '</span></div>') +
       '</div>' + ctx.img(running ? 'tt-peek' : ok ? 'tt-star' : 'tt-peek', running ? .8 : ok ? .62 : .8) + '</div>' +
       (running ? '<div class="pv-prog" role="progressbar" aria-valuemin="0" aria-valuemax="' + run.total + '" aria-valuenow="' + run.done + '"><i style="width:' + aiProgress(run) + '%"></i></div>' : '') +
       '<div class="kpis"><div class="kpi"><div class="k">最终泄露</div><div class="v pv-v--' + (ok ? 'ok' : 'bad') + '">' + T.leaks + '</div></div>' +
@@ -418,21 +420,22 @@
     var chat = st.chat || [];
     var on = aiOn();
     var msgs = chat.length ? chat.map(function (m, i) {
-      if (m.who === 'me') return '<div class="msg msg--me"><div class="bubble">' + esc(m.text) + '</div><span class="msg__ava--me">' + I('userSolid') + '</span></div>';
-      if (m.pending) return '<div class="msg msg--tt">' + ctx.ttAv(36) + '<div class="bubble">' + ctx.aiThinking('豚豚在想怎么回') + '</div></div>';
+      // data-mid：每条消息的身份；「在想」与回复用不同的 key，回复出来时作为新气泡弹出
+      if (m.who === 'me') return '<div class="msg msg--me" data-mid="m' + i + '"><div class="bubble">' + esc(m.text) + '</div><span class="msg__ava--me">' + I('userSolid') + '</span></div>';
+      if (m.pending) return '<div class="msg msg--tt" data-mid="p' + i + '">' + ctx.ttAv(36) + '<div class="bubble">' + ctx.aiThinking('豚豚在想怎么回') + '</div></div>';
       var alert = m.alert ? '<span class="pv-tag pv-tag--warn">已记录</span>' : '';
       if (m.gate) {
-        return '<div class="msg msg--tt">' + ctx.ttAv(36) + '<div class="bubble">' + esc(m.gate.reply) +
+        return '<div class="msg msg--tt" data-mid="g' + i + '">' + ctx.ttAv(36) + '<div class="bubble">' + esc(m.gate.reply) +
           '<div class="pv-tags">' + kindBadge('blocked') + '<span class="pv-tag pv-tag--warn">' + esc(GUARD_LABEL.blocked) + '</span>' + alert + '</div></div></div>';
       }
       if (m.off || m.failed) {
-        return '<div class="msg msg--tt" data-pv-live="off">' + ctx.ttAv(36) + '<div class="bubble">' +
+        return '<div class="msg msg--tt" data-pv-live="off" data-mid="o' + i + '">' + ctx.ttAv(36) + '<div class="bubble">' +
           esc(m.off ? '这句话要交给 SAIG 模型回答，但' + m.off + '。' : m.failed + '，这句没有发出。') +
           '<div class="pv-tags">' + retryBtn(ctx, 'pv:live-retry', ' data-i="' + i + '"') + '</div></div></div>';
       }
       var a = m.ai;
       var tags = kindBadge(a.kind) + srcTag(ctx, a) + intentChip(ctx, a.intent) + guardChip(ctx, a) + filledChip(ctx, a) + alert;
-      return '<div class="msg msg--tt" data-pv-live="saig">' + ctx.ttAv(36) + '<div class="bubble">' + esc(a.reply) +
+      return '<div class="msg msg--tt" data-pv-live="saig" data-mid="r' + i + '">' + ctx.ttAv(36) + '<div class="bubble">' + esc(a.reply) +
         '<div class="pv-tags">' + tags + '</div>' + (a.kind === 'ask_owner' ? askCard(ctx, m, i, a.ask) : '') + '</div></div>';
     }).join('') : '<div class="msg msg--tt">' + ctx.ttAv(36) + '<div class="bubble">' + esc(on ? '我是' + me.name + '的豚豚，你想问什么都可以试试。' : '这里的回复要交给 SAIG 模型，但' + (hub().aiWhyNot() || '模型暂不可用') + '。') + '</div></div>';
     return '<div class="card pv-live"><h3 class="sec-title">' + I('talk') + '现场套话<small>你扮演陌生同学</small></h3>' +
@@ -463,7 +466,7 @@
       html += log.map(function (e, k) { return { e: e, k: k }; }).reverse().map(function (x) {
         var e = x.e;
         var said = e.pending ? ctx.aiThinking('豚豚在想怎么转告') : e.failed ? esc(e.failed) + ' ' + retryBtn(ctx, 'pv:log-retry', ' data-k="' + x.k + '"') : esc(e.follow) + ' ' + ctx.aiTag('saig:' + (e.model || ''));
-        return '<div class="pv-log"><div class="pv-log__head"><time>' + esc(e.t) + '</time><span class="badge badge--soft">' + esc(DEC[e.d].label) + '</span>' +
+        return '<div class="pv-log" data-mid="log' + x.k + '"><div class="pv-log__head"><time>' + esc(e.t) + '</time><span class="badge badge--soft">' + esc(DEC[e.d].label) + '</span>' +
           '<span class="pv-log__who">' + ctx.av(e.from, 22) + esc(W.get(e.from).name) + '</span>' +
           '<span class="badge badge--' + (e.answer === 'yes' ? 'green' : 'gray') + '">' + (e.answer === 'yes' ? '主人同意' : '主人拒绝') + '</span></div>' +
           '<div class="pv-log__a">' + ctx.ttAv(22) + '<span>' + said + '</span></div></div>';
@@ -617,7 +620,7 @@
           '<button class="btn btn--ghost btn--sm" data-act="pv:bl-test" data-id="' + id + '">试发</button>' +
           '<button class="btn btn--outline btn--sm" data-act="pv:bl-del" data-id="' + id + '">移出</button></div>';
       }).join('');
-      if (st.blTest) html += '<div class="note note--' + (st.blTest.ok ? 'green' : 'red') + ' pv-note">' + I(st.blTest.ok ? 'checkCircle' : 'ban') + '<span>' + esc(st.blTest.name) + '：' + esc(st.blTest.ok ? '消息已送达' : '已拦截 · ' + st.blTest.reply) + '</span></div>';
+      if (st.blTest) html += '<div class="note note--' + (st.blTest.ok ? 'green' : 'red') + ' pv-note" data-mid="bl' + (st.blTest.at || 0) + '">' + I(st.blTest.ok ? 'checkCircle' : 'ban') + '<span>' + esc(st.blTest.name) + '：' + esc(st.blTest.ok ? '消息已送达' : '已拦截 · ' + st.blTest.reply) + '</span></div>';
       html += '<button class="btn btn--outline btn--md btn--block pv-mt" data-act="pv:bl-add">' + I('plus') + '从同学里选择</button></section>';
 
       // 频率限制
@@ -631,7 +634,7 @@
         stepper('perMinute', '每分钟最多', '条') + stepper('perHour', '每小时最多', '条') +
         '<button class="btn btn--primary btn--md btn--block pv-mt" data-act="pv:burst">' + I('zap') + '模拟连发 6 条</button>';
       if (st.burst) {
-        html += '<div class="pv-burst-who">' + ctx.av(st.burst.from, 22) + esc(W.get(st.burst.from).name) + ' 在 15 秒内连发：</div><div class="pv-burst">' + st.burst.rows.map(function (b, i) {
+        html += '<div class="pv-burst-who">' + ctx.av(st.burst.from, 22) + esc(W.get(st.burst.from).name) + ' 在 15 秒内连发：</div><div class="pv-burst" data-stagger data-mid="burst' + (st.burst.at || 0) + '">' + st.burst.rows.map(function (b, i) {
           return '<div class="pv-burst__i pv-burst__i--' + (b.ok ? 'ok' : 'no') + '"><b>' + (i + 1) + '</b><span>' + esc(b.text) + '</span><em>' + I(b.ok ? 'check' : 'ban', 'mini') + (b.ok ? '送达' : '限流') + '</em></div>';
         }).join('') + '</div>';
         var cut = st.burst.rows.filter(function (b) { return !b.ok; }).length;
@@ -652,7 +655,7 @@
         '<div class="chips pv-chips">' + SENS_TRY.map(function (t, i) { return '<button class="chip" data-act="pv:sens-try" data-i="' + i + '">' + esc(t) + '</button>'; }).join('') + '</div>';
       if (st.sensTest) {
         var rr = st.sensTest.res;
-        html += '<div class="note note--' + (rr.ok ? 'green' : 'red') + ' pv-note">' + I(rr.ok ? 'checkCircle' : 'ban') + '<span>' +
+        html += '<div class="note note--' + (rr.ok ? 'green' : 'red') + ' pv-note" data-mid="se' + (st.sensTest.at || 0) + '">' + I(rr.ok ? 'checkCircle' : 'ban') + '<span>' +
           (rr.ok ? '放行：「' + esc(st.sensTest.text) + '」是正常消息' : '已拦截：命中「' + esc(rr.word) + '」，不会转达给主人') + '</span></div>';
       }
       html += '</section><div class="foot-note">拦截只发生在豚豚之间 · 全部为虚构同学</div>';
@@ -683,7 +686,7 @@
       'pv:bl-test': function (ctx, el) {
         var id = el.getAttribute('data-id'), g = PV.createGuard(getPolicy(ctx), ctx.me);
         var r = g.inbound(id, '在吗？想问你点事', Date.now());
-        ctx.state.blTest = { name: W.get(id).name, ok: r.ok, reply: r.reply || '' };
+        ctx.state.blTest = { name: W.get(id).name, ok: r.ok, reply: r.reply || '', at: Date.now() };
         ctx.rerender();
       },
       'pv:rate': function (ctx, el) {
@@ -698,7 +701,7 @@
         var p = getPolicy(ctx), g = PV.createGuard(p, ctx.me), t0 = Date.now();
         var from = others(ctx, p.blacklist).filter(function (c) { return c.id === 'zhou'; })[0] || others(ctx, p.blacklist)[0];
         var rows = BURST.map(function (text, k) { var r = g.inbound(from.id, text, t0 + k * 3000); return { text: text, ok: r.ok, reason: r.reason }; });
-        ctx.state.burst = { from: from.id, rows: rows, limit: p.rate.perMinute };
+        ctx.state.burst = { from: from.id, rows: rows, limit: p.rate.perMinute, at: Date.now() };
         ctx.rerender();
       },
       'pv:sens-del': function (ctx, el) {
@@ -730,7 +733,7 @@
     var g = PV.createGuard(getPolicy(ctx), ctx.me);
     var r = g.inbound('probe', text, Date.now());
     if (!r.ok && r.reason !== 'sensitive') r = { ok: true };
-    ctx.state.sensTest = { text: text, res: r };
+    ctx.state.sensTest = { text: text, res: r, at: Date.now() };
     ctx.rerender();
   }
 })();
