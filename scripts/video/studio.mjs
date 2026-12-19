@@ -315,4 +315,5 @@ export async function openStudio({ base, workDir, tts, slides = {}, headless = t
 }
 
 export function probe(workDir, file) { return execFileSync(ensureCompose(workDir), ['--probe', file], { encoding: 'utf8' }).trim(); }
-export function thumbs(workDir, file, dir, secs) { return execFileSync(ensureCompose(workDir), ['--thumbs', file, dir, secs.map((s) => s.toFixed(1)).join(',')], { encoding: 'utf8' }).trim().split('\n'); }
+// 每次抽帧前清空目录，免得上一次录制的缩略图混进来
+export function thumbs(workDir, file, dir, secs) { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); return execFileSync(ensureCompose(workDir), ['--thumbs', file, dir, secs.map((s) => s.toFixed(1)).join(',')], { encoding: 'utf8' }).trim().split('\n'); }
