@@ -2,7 +2,9 @@
  * 存储适配器：localStorage 单键快照 + 写锁（Web Locks 可用时跨标签串行）+ 版本校验。
  * 只读写本作品自己的键，重置不会碰浏览器里的其他数据。
  * 服务模式（npm start）：Store.useServer() 后改由服务端数据库保存快照，动账走 /api/escrow/transact，
- *   服务端同样用 Escrow.apply 记账，并按登录身份决定操作人；页面调用方式不变。
+ *   服务端同样用 Escrow.apply 记账，余额就是同学在互助平台上的真实余额（和互助单同一本账），
+ *   操作人 = 本页的账号（TT.deskMe()：手机主人或人工复核员），服务端按会话再核一次。
+ * 单机兜底（file:// 或纯静态服务器，没有账本服务）：快照自带全体同学账户（每人开户 100.00），只在本浏览器里记账。
  */
 (function (root) {
   'use strict';
@@ -12,7 +14,17 @@
   var LOCK = 'saig13-escrow-write';
 
   var state = { snapshot: null, error: null, listeners: [] };
-  var server = null; // 服务模式：{ loading, actor, fixedActor, canAct, demo }
+  var server = null; // 服务模式：{ loading, actor, fixedActor, canAct, demo, needAdmin }
+  function deskMe() { return root.TT && typeof root.TT.deskMe === 'function' ? root.TT.deskMe() : ''; }
+  // 单机兜底的开户：名单里每位同学 100.00（和互助平台开户额一致）
+  function localAccounts() {
+    var a = {};
+    ((root.TTWorld && root.TTWorld.CLASSMATES) || []).forEach(function (c) { a[c.id] = 10000; });
+    if (!Object.keys(a).length) return E.clone(E.INITIAL);
+    return a;
+  }
+  // 快照「看起来变了」：版本、轮次或任何真实余额变了都算（互助单、借送也会改余额）
+  function sig(s) { return s ? s.round + ':' + s.version + ':' + JSON.stringify(s.accounts) : ''; }
 
   function storageOk() {
     try {
@@ -58,7 +70,7 @@
       state.error = r.error;
       state.snapshot = null;
     } else if (r.empty) {
-      var fresh = E.createSnapshot(Date.now());
+      var fresh = E.createSnapshot(Date.now(), { accounts: localAccounts() });
       try {
         write(fresh);
         state.snapshot = fresh;
@@ -130,7 +142,7 @@
     }
     return withLock(function () {
       var prev = state.snapshot;
-      var fresh = E.createSnapshot(Date.now(), { roundNo: prev ? prev.roundNo + 1 : 1 });
+      var fresh = E.createSnapshot(Date.now(), { roundNo: prev ? prev.roundNo + 1 : 1, accounts: localAccounts() });
       try {
         write(fresh);
       } catch (e) {
@@ -188,19 +200,21 @@
     server.canAct = j.canAct !== false;
     server.demo = j.demo !== false;
     server.denied = j.canAct === false ? (j.error || '无权操作') : null;
+    server.needAdmin = !!j.needAdmin;
   }
   function refresh() {
     if (!server) return Promise.resolve(state);
-    var ui = loadUi();
-    return root.fetch('/api/escrow/state' + (ui.role ? '?as=' + encodeURIComponent(ui.role) : ''), { cache: 'no-store', credentials: 'same-origin' })
+    var who = deskMe();
+    return root.fetch('/api/escrow/state' + (who ? '?as=' + encodeURIComponent(who) : ''), { cache: 'no-store', credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         server.loading = false;
         if (!j || !j.ok || !j.snapshot) { state.error = (j && j.error) || '服务端没有返回担保台数据'; state.snapshot = null; emit({ fatal: true }); return state; }
         var v = E.validateSnapshot(j.snapshot);
         if (!v.ok) { state.error = v.error; state.snapshot = null; emit({ fatal: true }); return state; }
+        var was = server.actor + ':' + server.canAct;
         applyServerInfo(j);
-        var moved = !state.snapshot || state.snapshot.version !== j.snapshot.version || state.snapshot.round !== j.snapshot.round;
+        var moved = sig(state.snapshot) !== sig(j.snapshot) || was !== server.actor + ':' + server.canAct;
         state.snapshot = j.snapshot; state.error = null;
         if (moved) emit({ external: true });
         return state;
@@ -210,7 +224,7 @@
   function remoteTransact(cmd) {
     return post('/api/escrow/transact', { cmd: cmd }).then(function (r) {
       if (r.snapshot) {
-        var moved = !state.snapshot || state.snapshot.version !== r.snapshot.version || state.snapshot.round !== r.snapshot.round;
+        var moved = sig(state.snapshot) !== sig(r.snapshot);
         state.snapshot = r.snapshot; state.error = null;
         if (moved) emit({ settled: r.settled || [] });
       }
@@ -222,7 +236,7 @@
   /** 切到服务模式（client.js 连上服务端后调用） */
   function useServer() {
     if (server) return;
-    server = { loading: true, actor: null, fixedActor: false, canAct: true, demo: true, denied: null };
+    server = { loading: true, actor: null, fixedActor: false, canAct: true, demo: true, denied: null, needAdmin: false };
     state.snapshot = null; state.error = null;
     refresh();
   }

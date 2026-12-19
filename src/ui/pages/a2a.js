@@ -726,24 +726,15 @@
           .map(function (x) { return '<button class="inset aa-otile" data-act="go" data-to="/orders/' + x[3] + '">' + (x[2] ? '<em>' + x[2] + '</em>' : '') + '<span>' + ctx.icon(x[0]) + '</span>' + x[1] + '</button>'; }).join('') + '</div></div>' +
         '<div class="card aa-listcard"><div class="list">' + [['shield', '授权与隐私', pol ? '已自定义 · 3 项先问我' : '3 项需先问我', '/privacy'], ['smile', '豚豚性格', personaName(), '/persona'], ['book', '豚豚日记', (ctx.load('diary/' + mine, []).length || 0) + 3 + ' 篇', '/diary'], ['award', '信用分与规则', '公开', '/credit'], ['ledger', '虚拟积分账本', fx(hub().balance()), '/wallet']]
           .map(function (r) { return '<button class="list__item" data-act="go" data-to="' + r[3] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + ctx.esc(r[2]) + ctx.icon('chevRight', 'chev') + '</span></button>'; }).join('') + '</div></div>' +
-        '<div class="card aa-listcard"><div class="list">' + acctRows().concat([['briefcase', '接单工作台', '/work'], ['compass', '需求匹配实验室', '/matchlab'], ['wallet', '担保结算台（#13 验收）', '/escrow'], ['code', 'A2A 消息协议', '/protocol']], canSwitch() ? [['users', '切换演示主人', 'switch', c.name]] : [], [['help', '帮助与红线说明', '/help']])
+        '<div class="card aa-listcard"><div class="list">' + acctRows().concat([['briefcase', '接单工作台', '/work'], ['compass', '需求匹配实验室', '/matchlab'], ['wallet', '担保结算台（#13 验收）', '/escrow'], ['code', 'A2A 消息协议', '/protocol']], canSwitch() ? [['users', '切换账号', 'switch', c.name]] : [], [['help', '帮助与红线说明', '/help']])
           .map(function (r) { return '<button class="list__item" data-act="' + (r[2] === 'switch' ? 'a2a:switch' : 'go') + '" data-to="' + r[2] + '">' + ctx.icon(r[0]) + '<span>' + r[1] + '</span><span class="val">' + ctx.esc(r[3] || '') + ctx.icon('chevRight', 'chev') + '</span></button>'; }).join('') + '</div></div>' +
         '<div class="foot-note">' + ctx.esc(W.DISCLAIMER) + '</div>';
       return { title: '我的', tab: 4, tag: true, html: html };
     },
     actions: {
       'a2a:switch': function (ctx) {
-        if (document.documentElement.getAttribute('data-as')) { ctx.toast('演示台里每部手机的主人是固定的'); return; }
-        ctx.sheet({ title: '切换演示主人', html: '<div class="note" style="margin-bottom:10px">' + ctx.icon('info') + '三位在线主人各有一只豚豚。多机演示请打开 demo.html。</div><div class="list">' + W.ONLINE.map(function (id) { var c = W.get(id); return '<button class="list__item" data-ret="' + id + '">' + ctx.av(id, 30) + '<span>' + c.name + ' · ' + c.building + '</span><span class="val">' + (id === me() ? '当前' : '') + '</span></button>'; }).join('') + '</div>' })
-          .then(function (id) {
-            if (!id || id === me()) return;
-            ctx.save('me', id);
-            var a = TT.account;
-            // 已用演示同学登录：切换时换成新身份的会话，保证「我是谁」只有一个答案
-            if (a && a.user && a.user.kind === 'seed') {
-              fetch('/api/auth/demo-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }), credentials: 'same-origin' }).catch(function () {}).then(function () { location.reload(); });
-            } else location.reload();
-          });
+        // 所有演示同学都能切（三机演示台里只换这一部手机）；担保台复核员在担保台里切
+        TT.pickAccount(ctx).then(function (id) { if (id) TT.switchAccount(id, '#/me'); });
       }
     }
   });
@@ -878,9 +869,9 @@
       var frozen = 0; hub().threads().forEach(function (th) { if (th.requester === mine) frozen += th.frozen || 0; });
       var mineL = s.ledger.filter(function (e) { return e.from === mine || e.to === mine; }).slice().reverse();
       var html = '<div class="kpis"><div class="kpi"><div class="k">可用</div><div class="v">' + fx(hub().balance()) + '</div></div><div class="kpi"><div class="k">我冻结中</div><div class="v">' + fx(frozen / 100) + '</div></div><div class="kpi"><div class="k">初始</div><div class="v">' + fx(A.INIT_BALANCE / 100) + '</div></div></div>' +
-        '<div class="note ' + (rec.ok ? 'note--green' : 'note--red') + '">' + ctx.icon(rec.ok ? 'checkCircle' : 'alert') + (rec.ok ? '全校账本已对平：' : '账本不平：') + Object.keys(s.bal).length + ' 位同学余额 ' + fx(rec.sum / 100) + ' + 担保中 ' + fx(rec.escrow / 100) + ' = ' + fx((rec.sum + rec.escrow) / 100) + '</div>' +
+        '<div class="note ' + (rec.ok ? 'note--green' : 'note--red') + '">' + ctx.icon(rec.ok ? 'checkCircle' : 'alert') + (rec.ok ? '全校账本已对平：' : '账本不平：') + Object.keys(s.bal).length + ' 位同学余额 ' + fx(rec.sum / 100) + ' + 互助单担保 ' + fx(rec.escrow / 100) + ' + 担保台冻结 ' + fx((rec.desk || 0) / 100) + ' = ' + fx((rec.sum + rec.escrow + (rec.desk || 0)) / 100) + '</div>' +
         '<div class="card aa-listcard"><h3 class="sec-title" style="padding:10px 0 4px">' + ctx.icon('ledger') + '我的积分流水</h3>' +
-        (mineL.length ? mineL.map(function (e) { var plus = e.to === mine; var th = s.threads[e.tid]; var peer = e.kind === 'transfer'; return '<button class="list__item" data-act="go" data-to="' + (peer ? '/tt' : '/t/' + e.tid) + '">' + ctx.icon(e.kind === 'freeze' ? 'lock' : e.kind === 'refund' ? 'refund' : 'coins') + '<span>' + ({ freeze: '冻结', release: '放款', refund: '退回', transfer: plus ? '收到' : '转出' })[e.kind] + ' · ' + ctx.esc(peer ? (plus ? nm(e.from) : nm(e.to)) + ' · ' + e.note : th ? th.task.title : e.tid) + '<small class="muted"> ' + hhmm(e.at) + '</small></span><span class="val" style="color:' + (plus ? 'var(--green)' : 'var(--ink)') + ';font-weight:700">' + (plus ? '+' : '−') + fx(e.amount / 100) + '</span></button>'; }).join('')
+        (mineL.length ? mineL.map(function (e) { var plus = e.to === mine; var th = s.threads[e.tid]; var peer = e.kind === 'transfer'; var desk = /^desk:/.test(e.tid || ''); return '<button class="list__item" data-act="go" data-to="' + (peer ? '/tt' : desk ? '/escrow/o/' + e.tid.slice(5) : '/t/' + e.tid) + '">' + ctx.icon(e.kind === 'freeze' ? 'lock' : e.kind === 'refund' ? 'refund' : 'coins') + '<span>' + (desk ? '担保台' : '') + ({ freeze: '冻结', release: '放款', refund: '退回', transfer: plus ? '收到' : '转出' })[e.kind] + ' · ' + ctx.esc(peer ? (plus ? nm(e.from) : nm(e.to)) + ' · ' + e.note : desk ? e.note : th ? th.task.title : e.tid) + '<small class="muted"> ' + hhmm(e.at) + '</small></span><span class="val" style="color:' + (plus ? 'var(--green)' : 'var(--ink)') + ';font-weight:700">' + (plus ? '+' : '−') + fx(e.amount / 100) + '</span></button>'; }).join('')
           : '<div class="empty">还没有积分变动</div>') + '</div>' +
         '<div class="hint">' + ctx.icon('shield') + '虚拟积分沙盒 · 无真实资金 · 不可充值提现</div>';
       return { title: '虚拟积分账本', back: '/me', tab: null, html: html };

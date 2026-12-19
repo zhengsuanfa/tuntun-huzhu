@@ -223,8 +223,9 @@ test('chat 流式：帧格式与页面 SSE 解析一致（任意切块）；系�
   assert.match(sys.content, /^【功能:escrow-chat】/);
   assert.match(sys.content, /无法冻结、放款、退款或以任何方式移动积分/);
   assert.match(sys.content, /【当前担保台状态（由前端提供，仅供参考）】/);
-  assert.match(sys.content, /正在查看：HT-001「帮我带份晚饭」15\.00 积分，状态「待人工复核」/);
-  assert.match(sys.content, /小禾可用 85\.00，阿川可用 20\.00，全部冻结 15\.00/);
+  assert.match(sys.content, /正在查看：HT-001「帮我带份晚饭」15\.00 积分，委托人小禾，跑腿人阿川，状态「待人工复核」/);
+  assert.match(sys.content, /当前账号：小禾/);
+  assert.match(sys.content, /我的可用余额（虚拟积分）：85\.00；担保台冻结中 15\.00/);
   assert.equal(s.calls[0].body.stream, true);
   noSecrets(s.calls[0].raw, '担保助手请求');
 });

@@ -198,6 +198,8 @@
       account.demo = j.demo !== false;
       loadAccount().then(function () {
         if (account.needLogin) { hub.mode = 'server'; hub.ready = true; if (TT.render) TT.render(); return; } // 上线模式未登录：不连状态流，只显示登录页
+        // 担保台复核员（?as=reviewer）：不以任何同学身份连状态流（免得把某位同学算成在线），担保台自己每 2 秒拉取
+        if (TT.reviewer) { hub.mode = 'server'; hub.ready = true; if (window.Store && window.Store.useServer) window.Store.useServer(); if (TT.render) TT.render(); return; }
         startServer();
         if (TT.render) TT.render();
       });

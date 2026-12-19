@@ -177,6 +177,7 @@
     // 上线模式没登录：除登录 / 注册页外都先去登录
     var acc = TT.account;
     if (acc && acc.needLogin && !/^\/(login|register)(\/|$)/.test(p)) { location.hash = '/login'; return; }
+    if (TT.reviewer && !/^\/escrow(\/|$)/.test(p)) { location.hash = '/escrow'; return; } // 复核员手机只开担保台
     for (var i = 0; i < pages.length; i++) { m = pages[i].match.exec(p); if (m) { pg = pages[i]; break; } }
     if (!pg) { location.hash = '/campus'; return; }
     var body = $('main');

@@ -92,7 +92,7 @@ function viewFor(core, owner) {
   const sum = Object.keys(s.bal).reduce((n, k) => n + s.bal[k], 0);
   return {
     v: s.v, seed: s.seed, rev: s.rev, seq: s.seq, tseq: s.tseq,
-    threads, order, reqs, rorder, asks, queue: [], bal: s.bal, escrow: s.escrow, ledger,
+    threads, order, reqs, rorder, asks, queue: [], bal: s.bal, escrow: s.escrow, desk: s.desk || 0, ledger,
     rules: s.rules[owner] ? { [owner]: s.rules[owner] } : {},
     policy: s.policy[owner] ? { [owner]: s.policy[owner] } : {},
     persona: s.persona, live: s.live,
@@ -417,6 +417,8 @@ function createBus(opts = {}) {
     sayReset();
     wire();
     persistNow();
+    // 担保台和互助单是同一本账：账本清空后担保台也开新一轮（否则旧单冻结的积分没有着落）
+    if (typeof opts.onReset === 'function') { try { opts.onReset(); } catch (e) { log(`[a2a] 重置担保台失败：${e && e.message}`); } }
     broadcast();
   }
 
@@ -425,6 +427,8 @@ function createBus(opts = {}) {
     command,
     reset,
     flush: persistNow,
+    /** 在调用方的数据库事务里立即写入（担保台动账与真实账本同一事务）：出错直接抛出 */
+    saveNow() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } if (store) store.save(core.state, now()); },
     /** 注册了新同学：放进世界、开户，并把公开资料推给在线页面 */
     addPerson(profile) {
       const c = W.addPerson(profile);

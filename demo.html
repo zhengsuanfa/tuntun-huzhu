@@ -37,7 +37,15 @@
     .phone { display: grid; gap: 8px; justify-items: center; }
     .phone__label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
     .phone__label span { font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
-    .phone__label b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 12px; }
+    .phone__label b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 12px; flex: none; }
+    /* 每部手机上方的账号选择：换成任意一位演示同学或人工复核员（只换这一部） */
+    .phone__who { appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; font-weight: 700; color: var(--ink); background: rgba(255,255,255,.75) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237A8194' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 9px center; border: 1px solid #fff; border-radius: 10px; padding: 2px 26px 2px 9px; height: 28px; cursor: pointer; max-width: 150px; transition: background-color var(--m-fast); }
+    .phone__who:hover, .phone__who:focus-visible { background-color: #fff; outline: none; box-shadow: 0 0 0 2px rgba(47,120,250,.35); }
+    .phones-col { display: flex; flex-direction: column; gap: 10px; flex: none; }
+    .presets { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); }
+    .presets button { height: 26px; padding: 0 11px; border-radius: 13px; border: 1px solid #fff; background: rgba(255,255,255,.6); font: inherit; font-size: 12.5px; color: var(--ink-2); cursor: pointer; transition: background-color var(--m-fast), color var(--m-fast); }
+    .presets button:hover { background: #fff; }
+    .presets button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
     .phone__frame { position: relative; border-radius: 30px; overflow: hidden; box-shadow: 0 18px 40px rgba(40,70,140,.18), 0 0 0 6px #fff, 0 0 0 7px rgba(150,170,210,.35); background: #EEF3FE; }
     .phone__frame iframe { position: absolute; left: 0; top: 0; width: 390px; height: 844px; border: 0; transform-origin: 0 0; }
     .monitor { flex: 1; min-width: 300px; display: flex; flex-direction: column; border-radius: 20px; background: rgba(255,255,255,.62); border: 1px solid #fff; box-shadow: 0 10px 30px rgba(40,70,140,.08); overflow: hidden; }
@@ -107,7 +115,10 @@
   </header>
   <div class="banner" id="banner">当前不是服务模式：三部手机无法共享同一校园。请在项目目录运行 <code>npm start</code> 后打开 <code>http://127.0.0.1:8616/demo.html</code>。</div>
   <main>
-    <section class="phones" id="phones" aria-label="三部手机"></section>
+    <section class="phones-col" aria-label="三部手机">
+      <div class="presets" id="presets"><span>一键排好三部手机：</span></div>
+      <div class="phones" id="phones"></div>
+    </section>
     <section class="monitor" aria-label="协议监视器">
       <h2>协议监视器 <code id="proto">tuntun-a2a/1.1</code></h2>
       <div class="threads" id="threads"><span>还没有互助单</span></div>
@@ -118,11 +129,42 @@
   <script src="src/core/world.js"></script>
   <script>
   (function () {
-    var PHONES = [
-      { id: 'xiaohe', name: '小禾', role: '发单', color: '#5B8DEF', path: '#/tt' },
-      { id: 'lin', name: '林同学', role: '可接单', color: '#F08A5D', path: '#/work' },
-      { id: 'chen', name: '陈同学', role: '可接单', color: '#3FB68B', path: '#/work' }
+    /* 三部手机各是一个真实账号（演示同学用 ?as= 打开，复核员 = 平台管理员登录），每部上方都能换人。
+       排法记在 URL（?phones=xiaohe,achuan,reviewer&page=/escrow）和本机，刷新不丢。 */
+    var COLORS = ['#5B8DEF', '#F08A5D', '#3FB68B'];
+    var PRESETS = [
+      { key: 'a2a', label: '#11 / #12 豚豚互助：小禾 · 林同学 · 陈同学', phones: [['xiaohe', '#/tt'], ['lin', '#/work'], ['chen', '#/work']] },
+      { key: 'escrow', label: '#13 担保结算：小禾 · 阿川 · 复核员', phones: [['xiaohe', '#/escrow'], ['achuan', '#/escrow'], ['reviewer', '#/escrow']] }
     ];
+    var SEEDS = (window.TTWorld ? TTWorld.CLASSMATES : []).filter(function (c) { return !c.registered; });
+    function validId(id) { return id === 'reviewer' || SEEDS.some(function (c) { return c.id === id; }); }
+    function nameOf(id) { if (id === 'reviewer') return '人工复核员'; var c = window.TTWorld && TTWorld.get(id); return c ? c.name : id; }
+    function startPhones() {
+      var q = new URLSearchParams(location.search), list = null;
+      if (q.get('phones')) {
+        var page = q.get('page') ? '#' + q.get('page').replace(/^#/, '') : null;
+        list = q.get('phones').split(',').slice(0, 3).map(function (id, i) { return [id, page || (i ? '#/work' : '#/tt')]; });
+      } else {
+        try { list = JSON.parse(localStorage.getItem('tt-demo/phones') || 'null'); } catch (e) { list = null; }
+      }
+      if (!Array.isArray(list) || list.length !== 3 || !list.every(function (x) { return x && validId(x[0]); })) list = PRESETS[0].phones;
+      return list.map(function (x, i) { return { id: x[0], path: x[1] && /^#\//.test(x[1]) ? x[1] : '#/tt', color: COLORS[i] }; });
+    }
+    var PHONES = startPhones();
+    function roleOf(p, i) {
+      if (p.id === 'reviewer') return '裁决争议';
+      if (/^#\/escrow/.test(p.path)) return i === 0 ? '下单' : '接单';
+      return i === 0 ? '发单' : '可接单';
+    }
+    function savePhones() {
+      var list = PHONES.map(function (p) { return [p.id, p.path]; });
+      try { localStorage.setItem('tt-demo/phones', JSON.stringify(list)); } catch (e) { /* 记不住也能用 */ }
+      var q = new URLSearchParams(location.search);
+      q.set('phones', PHONES.map(function (p) { return p.id; }).join(','));
+      var pages = PHONES.map(function (p) { return p.path; });
+      if (pages.every(function (x) { return x === pages[0]; })) q.set('page', pages[0].slice(1)); else q.delete('page');
+      history.replaceState(null, '', location.pathname + '?' + q.toString());
+    }
 
     /* 三台手机 + 协议监视器共用一条 SSE：/api/a2a/stream?owners=xiaohe,lin,chen&feed=1。
        浏览器对同一主机最多 6 条 HTTP/1.1 连接：以前每台手机一条、监视器一条，再开导航页或别的标签页就占满了，
@@ -130,7 +172,7 @@
        转发的是原始 JSON 字符串，由各手机在自己的页面里解析。 */
     window.TTShared = (function () {
       var want = {}, subs = {}, last = {}, feeds = [], lastFeed = null, es = null, key = '', timer = 0;
-      PHONES.forEach(function (p) { want[p.id] = 1; }); // 先记下三台手机的主人，第一次连接就一起带上
+      PHONES.forEach(function (p) { if (p.id !== 'reviewer') want[p.id] = 1; }); // 先记下三台手机的主人，第一次连接就一起带上（复核员不是同学，不连）
       function call(fn, arg) { try { if (fn) fn(arg); } catch (err) { /* 手机页正在刷新 */ } }
       function each(fn) { Object.keys(subs).forEach(function (o) { subs[o].slice().forEach(fn); }); feeds.slice().forEach(fn); }
       function connect() {
@@ -171,6 +213,13 @@
           if (lastFeed) call(onFeed, lastFeed);
           need(null);
           return function () { drop(feeds, s); };
+        },
+        // 换了手机上的人：只保留现在三部手机上的同学，换下来的同学不再算在线（豚豚改回自动代答）
+        setOwners: function (ids) {
+          var next = {};
+          ids.forEach(function (id) { if (id && id !== 'reviewer') next[id] = 1; });
+          want = next;
+          if (!timer) timer = setTimeout(connect, 30);
         },
         info: function () { return { owners: key ? key.split(',') : [], open: !!es && es.readyState === 1, subscribers: Object.keys(subs).reduce(function (n, o) { return n + subs[o].length; }, 0), feeds: feeds.length }; }
       };
@@ -229,20 +278,81 @@
     NAMES.xiaohe = '小禾';
     var $ = function (id) { return document.getElementById(id); };
     var host = $('phones');
-    PHONES.forEach(function (p) {
+    function whoSelect(i, cur) {
+      return '<select class="phone__who" data-i="' + i + '" aria-label="第 ' + (i + 1) + ' 部手机的账号">' +
+        '<optgroup label="演示同学（真实账号）">' + SEEDS.map(function (c) { return '<option value="' + c.id + '"' + (c.id === cur ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</optgroup>' +
+        '<optgroup label="平台"><option value="reviewer"' + (cur === 'reviewer' ? ' selected' : '') + '>人工复核员（管理员登录）</option></optgroup></select>';
+    }
+    function paintLabel(i) {
+      var p = PHONES[i], el = host.children[i];
+      if (!el) return;
+      var lab = el.querySelector('.phone__label');
+      lab.innerHTML = '<b style="background:' + p.color + '">' + esc(nameOf(p.id).slice(0, 1)) + '</b>' + whoSelect(i, p.id) + '<span>· ' + roleOf(p, i) + '</span>';
+      el.querySelector('iframe').title = nameOf(p.id) + '的手机';
+    }
+    function frameHash(i) {
+      try { var h = host.children[i].querySelector('iframe').contentWindow.location.hash; return h && /^#\//.test(h) ? h : null; } catch (e) { return null; }
+    }
+    function phoneSrc(p) { return 'index.html?as=' + encodeURIComponent(p.id) + MQ + (p.id === 'reviewer' && !/^#\/escrow/.test(p.path) ? '#/escrow' : p.path); }
+    // 换人：这部手机重开成新账号，停在原来的页面（复核员只开担保台）
+    function switchPhone(i, id, path) {
+      if (!validId(id)) return;
+      var p = PHONES[i];
+      p.id = id;
+      p.path = path || frameHash(i) || p.path;
+      if (id === 'reviewer' && !/^#\/escrow/.test(p.path)) p.path = '#/escrow';
+      paintLabel(i);
+      host.children[i].querySelector('iframe').src = phoneSrc(p);
+      window.TTShared.setOwners(PHONES.map(function (x) { return x.id; }));
+      savePhones(); markPreset();
+    }
+    // 手机里自己点了「切换账号」（src/ui/main.js TT.switchAccount）：手机会自己重开，这里同步标签和在线名单
+    window.TTPhoneSwitched = function (win, id, hash) {
+      for (var i = 0; i < host.children.length; i++) {
+        if (host.children[i].querySelector('iframe').contentWindow === win) {
+          PHONES[i].id = id; PHONES[i].path = hash || PHONES[i].path;
+          paintLabel(i);
+          window.TTShared.setOwners(PHONES.map(function (x) { return x.id; }));
+          savePhones(); markPreset();
+          return;
+        }
+      }
+    };
+    host.addEventListener('change', function (e) {
+      var sel = e.target.closest('.phone__who'); if (!sel) return;
+      switchPhone(Number(sel.getAttribute('data-i')), sel.value);
+    });
+    PHONES.forEach(function (p, i) {
       var d = document.createElement('div');
       d.className = 'phone';
-      d.innerHTML = '<div class="phone__label"><b style="background:' + p.color + '">' + p.name.slice(0, 1) + '</b>' + p.name + '<span>· ' + p.role + '</span></div>' +
-        '<div class="phone__frame"><iframe title="' + p.name + '的手机" src="index.html?as=' + p.id + MQ + p.path + '"></iframe></div>';
+      d.innerHTML = '<div class="phone__label"></div><div class="phone__frame"><iframe src="' + phoneSrc(p) + '"></iframe></div>';
       host.appendChild(d);
+      paintLabel(i);
     });
+    var presetBox = $('presets');
+    PRESETS.forEach(function (pr) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = pr.label; b.setAttribute('data-key', pr.key);
+      b.addEventListener('click', function () {
+        pr.phones.forEach(function (x, i) { if (PHONES[i].id !== x[0] || frameHash(i) !== x[1]) switchPhone(i, x[0], x[1]); });
+      });
+      presetBox.appendChild(b);
+    });
+    function markPreset() {
+      Array.prototype.forEach.call(presetBox.querySelectorAll('button'), function (b) {
+        var pr = PRESETS.filter(function (x) { return x.key === b.getAttribute('data-key'); })[0];
+        var on = pr.phones.every(function (x, i) { return PHONES[i].id === x[0]; });
+        b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+    markPreset();
     // 打开页面：三部手机依次上浮，监视器与顶部胶囊淡入
     Array.prototype.forEach.call(host.children, function (el, i) { animIn(el, 'd-in', 60 + i * 50); });
     animIn(document.querySelector('.monitor'), 'd-in', 210);
     animIn(document.querySelector('.chips'), 'd-fade', 0);
     function fit() {
       var monitorW = Math.max(300, Math.min(420, innerWidth * 0.26));
-      var k = Math.min(1, (innerHeight - 64 - 20 - 34) / 844, (innerWidth - 48 - 20 - monitorW - 36) / (3 * 390));
+      var k = Math.min(1, (innerHeight - 64 - 20 - 34 - 36) / 844, (innerWidth - 48 - 20 - monitorW - 36) / (3 * 390));
       k = Math.max(0.5, k);
       Array.prototype.forEach.call(document.querySelectorAll('.phone__frame'), function (f) {
         f.style.width = Math.round(390 * k) + 'px'; f.style.height = Math.round(844 * k) + 'px';
@@ -265,7 +375,7 @@
     var primed = false; // 第一次收到数据之后才算「新消息」：打开页面时已有的消息不播入场
     function render(d) {
       setChip($('online'), d.online.length ? 'ok' : '', '<i></i>在线主人 ' + d.online.length + (d.online.length ? '：' + d.online.map(function (x) { return NAMES[x] || x; }).join('、') : ''));
-      setChip($('recon'), d.recon.ok ? 'ok' : 'bad', '<i></i>' + (d.recon.ok ? '账本已对平' : '账本不平') + ' · 担保中 ' + (d.recon.escrow / 100).toFixed(2));
+      setChip($('recon'), d.recon.ok ? 'ok' : 'bad', '<i></i>' + (d.recon.ok ? '账本已对平' : '账本不平') + ' · 担保中 ' + (((d.recon.escrow || 0) + (d.recon.desk || 0)) / 100).toFixed(2));
       chipPrimed = true;
       $('proto').textContent = d.protocol;
       renderThreads(d.threads);

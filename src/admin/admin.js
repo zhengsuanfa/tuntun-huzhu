@@ -253,7 +253,9 @@
     ['dropped', '已丢弃'], ['stale', '已过期'], ['yielded', '让路给前台'], ['queued', '累计入队'], ['inflight', '改写中'], ['backlog', '排队中']
   ];
   var ESC_TONE = { pending: 'blue', delivering: 'blue', confirming: 'amber', disputed: 'red', released: 'green', refunded: 'gray' };
-  var ESC_ROLE = { xiaohe: '小禾', achuan: '阿川', reviewer: '人工复核员', system: '系统' };
+  var ESC_ROLE = { reviewer: '人工复核员', system: '系统' }; // 同学用真实名字（接口返回 names）
+  var ESC_NAMES = {};
+  function escName(id) { return ESC_ROLE[id] || ESC_NAMES[id] || S.names[id] || id || ''; }
   var TABLES = { users: '账号', sessions: '登录会话', threads: '互助单', messages: 'A2A 消息', ledger: '账本流水', balances: '积分余额', asks: '主人决策', escrow_state: '#13 担保台快照', audit_log: '审计日志', ai_calls: '模型调用记录', settings: '系统设置', hub_meta: '引擎元数据', schema_migrations: '迁移记录' };
   var PATTERN_ICON = { mutual: 'swap', ring: 'route', burst: 'zap' };
 
@@ -306,6 +308,7 @@
   function party(addr) {
     if (!addr) return '—';
     if (addr === 'system') return '平台';
+    if (addr === 'desk') return '担保台';
     if (addr === '*') return '所有人';
     var m = /^(tt|owner):(.+)$/.exec(addr);
     if (!m) return nameOf(addr);
@@ -363,6 +366,7 @@
   }
   function threadLink(id) {
     if (id && /^r_/.test(id)) return '<span class="mono" title="同学之间的请求（借 / 送积分），双方主人确认后划转虚拟积分">' + esc(id) + '</span>'; // 同学间请求没有互助单详情页
+    if (id && /^desk:/.test(id)) return '<a class="lnk mono" href="#/escrow" title="#13 担保台订单（和互助单同一本账）">' + esc(id) + '</a>';
     return id ? '<a class="lnk mono" href="#/threads/' + enc(id) + '">' + esc(id) + '</a>' : '<span class="faint">—</span>';
   }
   function threadPill(t) {
@@ -1345,17 +1349,18 @@
   };
 
   /* ================= 页面：#13 担保台 ================= */
-  function escEvent(e) {
-    var d = e.detail || {}, who = ESC_ROLE[e.actor] || e.actor || '';
+  function escEvent(e, o) {
+    var d = e.detail || {}, who = escName(e.actor);
+    o = o || {};
     switch (e.type) {
       case 'order_created': return ['创建订单', who + ' 下单 · 接单时限 ' + d.timeoutSec + ' 秒'];
-      case 'funds_frozen': return ['积分已冻结', cents(d.amount) + ' 积分 · 小禾可用 → 本单冻结'];
-      case 'accepted': return ['阿川接单', '距截止还剩 ' + d.secondsLeft + ' 秒'];
-      case 'delivered': return ['阿川标记送达', '等待小禾确认收到'];
-      case 'confirmed_release': return ['确认收到 · 已放款', cents(d.amount) + ' 积分 → 阿川'];
+      case 'funds_frozen': return ['积分已冻结', cents(d.amount) + ' 积分 · ' + who + '可用 → 本单冻结'];
+      case 'accepted': return [who + '接单', '距截止还剩 ' + d.secondsLeft + ' 秒'];
+      case 'delivered': return [who + '标记送达', '等待' + escName(o.client) + '确认收到'];
+      case 'confirmed_release': return [who + '确认收到 · 已放款', cents(d.amount) + ' 积分 → ' + escName(o.runner)];
       case 'dispute_opened': return [who + '发起争议', d.reason || ''];
       case 'resolved': return ['人工裁决：' + (d.decision === 'refund' ? '退回委托人' : '放款给跑腿人'), cents(d.amount) + ' 积分 · ' + (d.reason || '')];
-      case 'expired_refund': return ['接单超时 · 自动退回', cents(d.amount) + ' 积分退回小禾'];
+      case 'expired_refund': return ['接单超时 · 自动退回', cents(d.amount) + ' 积分退回' + escName(o.client)];
       case 'limits_updated': return ['限额已修改', d.before && d.after ? '单笔 ' + cents(d.before.perOrder) + ' → ' + cents(d.after.perOrder) + '，每日 ' + cents(d.before.daily) + ' → ' + cents(d.after.daily) : ''];
       default: return [e.type, ''];
     }
@@ -1366,27 +1371,29 @@
     render: function (d) {
       var byId = {};
       (d.list || []).forEach(function (o) { byId[o.id] = o; });
-      var intro = note('blue', 'shield', '<b>#13 担保结算沙盒</b>：委托人小禾、跑腿人阿川与人工复核员三方演示「冻结 → 放款 / 退款」，金额精确到 0.01 积分，全部是虚拟积分。',
+      ESC_NAMES = d.names || {};
+      var intro = note('blue', 'shield', '<b>#13 担保结算</b>：任何同学都能下单冻结（委托人）、接别人的单（跑腿人），争议由平台管理员（你）裁决；余额就是同学在平台上的真实虚拟积分，和互助单同一本账，金额精确到 0.01 积分。',
         '<span class="muted nowrap" style="font-size:12.5px">轮次 <span class="mono">' + esc(d.round) + '</span> · 第 ' + num(d.version) + ' 版</span>');
       var rec = d.reconcile || {};
-      var recNote = rec.ok ? note('green', 'checkCircle', '<b>担保台对账正常</b>：流水重放结果与账户余额、订单冻结金额一致。')
+      var recNote = rec.ok ? note('green', 'checkCircle', '<b>担保台对账正常</b>：每笔流水来源去向自洽、订单冻结额与流水一致，全校可用 + 担保台冻结 + 互助单担保 = 开户总额。')
         : note('red', 'alert', '<b>担保台对账异常</b>：' + ((rec.issues || []).map(function (x) { return esc(x.message || x.msg || JSON.stringify(x)); }).join('；') || '请检查流水'));
-      var acc = d.accounts || {}, lim = d.limits || {};
+      var tt = d.totals || {}, lim = d.limits || {};
       var kp = '<div class="kpis kpis--4">' +
-        kpi({ icon: 'user', label: '小禾（委托人）可用', val: cents(acc.xiaohe), unit: '积分' }) +
-        kpi({ icon: 'truck', tone: 'green', label: '阿川（跑腿人）可用', val: cents(acc.achuan), unit: '积分' }) +
-        kpi({ icon: 'zap', tone: 'amber', label: '单笔上限', val: cents(lim.perOrder), unit: '积分' }) +
-        kpi({ icon: 'calendar', tone: 'violet', label: '每日上限', val: cents(lim.daily), unit: '积分' }) + '</div>';
+        kpi({ icon: 'shield', label: '担保台冻结中', val: cents(tt.frozen), unit: '积分' }) +
+        kpi({ icon: 'user', tone: 'green', label: '全校开户总额（' + num(tt.accounts || 0) + ' 个账户）', val: cents(tt.expect), unit: '积分' }) +
+        kpi({ icon: 'zap', tone: 'amber', label: '默认单笔上限', val: cents(lim.perOrder), unit: '积分' }) +
+        kpi({ icon: 'calendar', tone: 'violet', label: '默认每日上限', val: cents(lim.daily), unit: '积分' }) + '</div>';
 
       var disputes = (d.disputes || []).map(function (x) {
         var o = byId[x.id] || {}, dp = x.dispute || {}, fid = 'er-' + x.id;
-        return '<form class="stack" style="gap:12px;padding:16px 0;border-top:1px solid rgba(160,175,205,.22)" data-form="esc" data-submit="escResolve" data-id="' + esc(x.id) + '" data-title="' + esc(x.title) + '" data-no="' + esc(o.no || '') + '" data-amount="' + esc(x.amount) + '">' +
+        var cn = escName(x.client || o.client), rn = escName(x.runner || o.runner);
+        return '<form class="stack" style="gap:12px;padding:16px 0;border-top:1px solid rgba(160,175,205,.22)" data-form="esc" data-submit="escResolve" data-id="' + esc(x.id) + '" data-title="' + esc(x.title) + '" data-no="' + esc(o.no || '') + '" data-cn="' + esc(cn) + '" data-rn="' + esc(rn) + '" data-amount="' + esc(x.amount) + '">' +
           '<div class="btns" style="gap:12px"><b style="font-size:15px">' + esc(x.title) + '</b><span class="mono faint">' + esc(o.no || x.id) + '</span>' + pill(cents(x.amount) + ' 积分', 'blue') +
-            '<span class="muted" style="font-size:12.5px">' + esc((ESC_ROLE[dp.by] || dp.by || '') + ' 发起 · ') + T(dp.at, 'sec') + '</span></div>' +
+            '<span class="muted" style="font-size:12.5px">' + esc(cn + ' → ' + rn + ' · ' + escName(dp.by) + ' 发起 · ') + T(dp.at, 'sec') + '</span></div>' +
           note('amber', 'flag', '<b>争议原因</b>：' + esc(dp.reason || '—') + (dp.fromStatus ? '<span class="muted">（发起时状态：' + esc(dp.fromStatus === 'confirming' ? '待确认' : dp.fromStatus === 'delivering' ? '配送中' : dp.fromStatus) + '）</span>' : '')) +
           '<div class="radios radios--row" role="radiogroup" aria-label="积分去向">' +
-            '<label class="radio"><input type="radio" name="decision" value="refund"><span><b>退回给小禾</b><small>' + cents(x.amount) + ' 积分回到委托人可用余额</small></span></label>' +
-            '<label class="radio"><input type="radio" name="decision" value="release"><span><b>放款给阿川</b><small>' + cents(x.amount) + ' 积分转给跑腿人</small></span></label></div>' +
+            '<label class="radio"><input type="radio" name="decision" value="refund"><span><b>退回给' + esc(cn) + '</b><small>' + cents(x.amount) + ' 积分回到委托人可用余额</small></span></label>' +
+            '<label class="radio"><input type="radio" name="decision" value="release"><span><b>放款给' + esc(rn) + '</b><small>' + cents(x.amount) + ' 积分转给跑腿人</small></span></label></div>' +
           '<div class="fld"><div class="fld__row"><label for="' + esc(fid) + '">裁决理由</label>' + counter(fid, 60) + '</div>' +
             '<textarea class="in" id="' + esc(fid) + '" name="reason" maxlength="60" rows="2" placeholder="会写入担保台事件与审计日志，例如：照片显示包装破损，判定退回"></textarea></div>' +
           '<div class="btns"><button type="submit" class="b b--primary b--sm">' + ic('award') + '提交裁决</button></div></form>';
@@ -1400,15 +1407,15 @@
       }).join(' ');
       var rows = (d.list || []).map(function (o) {
         var res = o.resolution, dp = o.dispute;
-        var info = res ? '<span class="muted">' + esc((ESC_ROLE[res.by] || res.by || '') + '：' + (res.kind === 'refund' ? '退款' : '放款') + (res.reason ? ' · ' + res.reason : '')) + '</span>'
+        var info = res ? '<span class="muted">' + esc(escName(res.by) + '：' + (res.kind === 'refund' ? '退款' : '放款') + (res.reason ? ' · ' + res.reason : '')) + '</span>'
           : dp ? '<span style="color:#9A5A00">争议：' + esc(dp.reason || '') + '</span>' : '<span class="faint">—</span>';
-        return { cells: ['<span class="mono">' + esc(o.no) + '</span>', '<span class="nowrap">' + esc(o.title) + '</span>', '<b>' + cents(o.amount) + '</b>', pill(o.statusLabel || o.status, ESC_TONE[o.status] || 'gray', true), T(o.createdAt, 'sec'), T(o.deadline, 'clock'), '<span class="clip" style="display:block;max-width:240px" title="' + esc(res ? res.reason : dp ? dp.reason : '') + '">' + info + '</span>'] };
+        return { cells: ['<span class="mono">' + esc(o.no) + '</span>', '<span class="nowrap">' + esc(o.title) + '</span><span class="t2">' + esc(escName(o.client) + (o.runner ? ' → ' + escName(o.runner) : o.status === 'pending' ? ' · 待接单' : ' · 无人接单')) + '</span>', '<b>' + cents(o.amount) + '</b>', pill(o.statusLabel || o.status, ESC_TONE[o.status] || 'gray', true), T(o.createdAt, 'sec'), T(o.deadline, 'clock'), '<span class="clip" style="display:block;max-width:240px" title="' + esc(res ? res.reason : dp ? dp.reason : '') + '">' + info + '</span>'] };
       });
       var orders = card({ title: '订单', icon: 'list', flush: true, sub: '共 ' + num(d.orders) + ' 单', extra: chips,
         body: table([{ t: '编号' }, { t: '任务' }, { t: '积分', c: 'r' }, { t: '状态' }, { t: '创建' }, { t: '接单截止' }, { t: '争议 / 处理结果' }], rows,
           { wrap: 'tbl-wrap--sm', empty: '这一轮还没有订单。在小程序「#13 担保台」下单后会出现在这里。' }) });
       var ev = (d.events || []).map(function (e) {
-        var v = escEvent(e), o = byId[e.orderId] || {};
+        var o = byId[e.orderId] || {}, v = escEvent(e, o);
         return { cells: [T(e.at, 'clock'), '<b>' + esc(v[0]) + '</b><span class="t2">' + esc(v[1]) + '</span>', '<span class="mono muted">' + esc(o.no || '') + '</span>'] };
       });
       var events = card({ title: '最近事件', icon: 'pulse', flush: true, sub: '最近 ' + ev.length + ' 条', body: table([{ t: '时间' }, { t: '事件' }, { t: '订单' }], ev, { wrap: 'tbl-wrap--ev', empty: '还没有事件。', emptySm: true }) });
@@ -1419,10 +1426,11 @@
     var dec = $('input[name="decision"]:checked', form);
     var reasonEl = $('textarea[name="reason"]', form);
     var reason = reasonEl.value.trim();
-    if (!dec) { toast('请先选择积分去向：退回给小禾，或放款给阿川', 'error'); return; }
+    var cn = form.getAttribute('data-cn'), rn = form.getAttribute('data-rn');
+    if (!dec) { toast('请先选择积分去向：退回给' + cn + '，或放款给' + rn, 'error'); return; }
     if (!reason) { toast('请填写裁决理由', 'error'); reasonEl.focus(); return; }
     var id = form.getAttribute('data-id'), title = form.getAttribute('data-title'), no = form.getAttribute('data-no'), amount = form.getAttribute('data-amount');
-    var to = dec.value === 'refund' ? '退回给小禾（委托人）' : '放款给阿川（跑腿人）';
+    var to = dec.value === 'refund' ? '退回给' + cn + '（委托人）' : '放款给' + rn + '（跑腿人）';
     openModal({
       title: '确认 #13 裁决', icon: 'award', ok: '确认裁决',
       body: '<div class="sum"><span><span class="muted">订单：</span><b>' + esc(title) + '</b> <span class="mono faint">' + esc(no) + '</span></span>' +
@@ -1641,8 +1649,8 @@
       var danger = card({ title: '危险操作', icon: 'alert', cls: 'cd--danger', body:
         '<p class="muted" style="margin:0 0 16px;font-size:13.5px">重置会清空所选范围内的演示数据并恢复初始状态；账号、停用状态与审计日志会保留。此操作不可撤销，并会写入审计日志。</p>' +
         '<div class="radios radios--row" role="radiogroup" aria-label="重置范围">' + [
-          ['a2a', '互助单与账本', '清空 A2A 互助单、消息和账本流水，积分恢复开户值'],
-          ['escrow', '#13 担保台', '担保台开新一轮，订单、流水与事件清空'],
+          ['a2a', '互助单与账本', '清空 A2A 互助单、消息和账本流水，积分恢复开户值（担保台同一本账，连带开新一轮）'],
+          ['escrow', '#13 担保台', '进行中订单的冻结原路退回委托人，担保台开新一轮；同学余额不改回开户值'],
           ['all', '全部演示数据', '以上两项一起重置']
         ].map(function (x) {
           return '<label class="radio"><input type="radio" name="scope" value="' + x[0] + '" data-change="resetScope"' + (sc === x[0] ? ' checked' : '') + '><span><b>' + esc(x[1]) + '</b><small>' + esc(x[2]) + '</small></span></label>';

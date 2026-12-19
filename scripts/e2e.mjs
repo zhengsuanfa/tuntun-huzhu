@@ -315,7 +315,7 @@ try {
     await ctx.close();
   }
 
-  // 9) #13 担保台在服务模式下由服务端数据库记账：页面刷新、换浏览器都看到同一本账
+  // 9) #13 担保台接真实账本：小禾下单冻结 → 另一个浏览器里的阿川接单、送达 → 小禾确认放款；余额就是互助平台的真实余额
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const p = await ctx.newPage();
@@ -323,18 +323,51 @@ try {
     await p.goto(`${base}/index.html?as=xiaohe#/escrow`, { waitUntil: 'load' });
     await p.waitForFunction(() => window.Store && Store.server && Store.snapshot, null, { timeout: 8000 });
     await p.waitForSelector('.es-kpis');
+    const x0 = core.state.bal.xiaohe, a0 = core.state.bal.achuan, d0 = core.state.desk || 0;
+    const shown = await p.evaluate(() => Store.snapshot.accounts.xiaohe);
+    ok(shown === x0, `担保台显示的小禾余额就是互助平台的真实余额（${x0 / 100}）`);
     const v0 = srv.escrow.snapshot.version;
     const r = await p.evaluate(() => Store.transact({ type: 'create', actor: 'xiaohe', title: 'E2E 帮取快递', amount: '6', timeoutSec: 60, requestId: 'e2e-' + Date.now(), round: Store.snapshot.round }));
-    ok(r.ok && srv.escrow.snapshot.version > v0, '担保台下单走 /api/escrow/transact，服务端快照版本前进');
+    ok(r.ok && srv.escrow.snapshot.version > v0 && core.state.bal.xiaohe === x0 - 600 && core.state.desk === d0 + 600, '担保台下单走 /api/escrow/transact：小禾真实余额 −6.00，担保台冻结 +6.00');
     const local = await p.evaluate(() => localStorage.getItem('saig13-escrow/v1/snapshot'));
     const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const p2 = await ctx2.newPage();
+    p2.on('pageerror', (e) => errors.push('escrow2: ' + e));
     await p2.goto(`${base}/index.html?as=achuan#/escrow`, { waitUntil: 'load' });
     await p2.waitForFunction(() => window.Store && Store.snapshot && Store.snapshot.orderIds.length > 0, null, { timeout: 8000 });
     await p2.waitForSelector('.es-kpis');
-    ok(/E2E 帮取快递/.test(await text(p2)) && (!local || !/E2E 帮取快递/.test(local)), '另一个浏览器打开担保台看到同一笔订单（数据在服务端，不在本机缓存）');
+    ok(/E2E 帮取快递/.test(await text(p2)) && (!local || !/E2E 帮取快递/.test(local)), '另一个浏览器（阿川）看到同一笔订单（数据在服务端，不在本机缓存）');
+    const oid = r.result.orderId;
+    const acc = await p2.evaluate((id) => Store.transact({ type: 'accept', actor: 'achuan', orderId: id }).then(() => Store.transact({ type: 'deliver', actor: 'achuan', orderId: id })), oid);
+    ok(acc.ok && srv.escrow.snapshot.orders[oid].runner === 'achuan', '阿川用自己的账号接单并送达（跑腿人 = 接单的同学）');
+    const fin = await p.evaluate((id) => Store.transact({ type: 'confirm', actor: 'xiaohe', orderId: id }), oid);
+    const rec = core.reconcile();
+    ok(fin.ok && core.state.bal.achuan === a0 + 600 && core.state.desk === d0 && rec.ok, `小禾确认收到：6.00 进阿川的真实账户（${a0 / 100} → ${(a0 + 600) / 100}），全校账本对平`);
+    ok(core.state.ledger.filter((e) => e.tid === 'desk:' + oid).map((e) => e.kind).join() === 'freeze,release', '真实账本里有这单的担保台冻结和放款两条流水');
     await ctx.close();
     await ctx2.close();
+  }
+
+  // 9b) 三机演示台：每部手机都能换成任意账号（上方下拉 / 手机里「切换账号」）；复核员必须用管理员账号登录
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 960 } });
+    const d = await ctx.newPage();
+    d.on('pageerror', (e) => errors.push('demo13: ' + e));
+    await d.goto(`${base}/demo.html?phones=xiaohe,achuan,reviewer&page=/escrow`, { waitUntil: 'load' });
+    const ready = (i, id) => d.waitForFunction(([i, id]) => { const w = document.querySelectorAll('iframe')[i].contentWindow; return w.TT && w.TT.deskMe && w.TT.deskMe() === id && w.Store && w.Store.snapshot; }, [i, id], { timeout: 10000 });
+    await ready(0, 'xiaohe'); await ready(1, 'achuan'); await ready(2, 'reviewer');
+    await d.selectOption('.phone__who >> nth=1', 'lin');
+    await ready(1, 'lin');
+    ok(/phones=xiaohe%2Clin%2Creviewer|phones=xiaohe,lin,reviewer/.test(d.url()), '上方下拉把第二部手机换成林同学，地址栏记住三部手机的账号');
+    const f0 = d.frames().find((f) => /as=xiaohe/.test(f.url()));
+    await f0.click('.es-id__sw');
+    await f0.click('.sheet [data-ret="achuan"]');
+    await ready(0, 'achuan');
+    const sel = await d.evaluate(() => document.querySelectorAll('.phone__who')[0].value);
+    ok(sel === 'achuan', '手机里点「切换账号」换成阿川：手机重开为阿川，上方标签同步');
+    const fr = d.frames().find((f) => /as=reviewer/.test(f.url()));
+    ok(await fr.locator('#esRvForm').count() === 1, '复核员手机没登录管理员时只读，显示管理员登录框');
+    await ctx.close();
   }
 
   // 10) 管理后台：管理员登录 → 总览、用户、互助单（含 A2A 时间线）、账本、风控、系统各页有真实数据；同学账号进不了后台

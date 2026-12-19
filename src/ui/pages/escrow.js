@@ -1,7 +1,7 @@
 /* 豚豚互助 · #13 互助单担保结算（沙盒）页面
    路由：/escrow 担保结算台 · /escrow/new 新建互助单 · /escrow/o/:id 订单详情 · /escrow/ledger 总账本 · /escrow/limits 限额设置
-   所有动账都经 Store.transact → Escrow.apply（与独立版同一份业务核心、同一个存储键 saig13-escrow/v1/snapshot），
-   页面只读快照、不改存储；切换模拟身份、查看流水不动账。虚拟积分沙盒 · 无真实资金。
+   所有动账都经 Store.transact → Escrow.apply；服务模式下记在互助平台同一本真实账本上（余额就是同学的真实虚拟积分）。
+   身份 = 本页的账号（手机主人；?as=reviewer 时是人工复核员，须平台管理员登录），没有「模拟身份」。虚拟积分沙盒 · 无真实资金。
    真实模型（SAIG，经本机 /api/ai/*）只做三件「说人话」的事：一句话填单、担保助手问答、争议复核参谋；
    模型不能下单、放款、退款或移动任何积分，失败时回落规则模板（界面标「规则模板」）。 */
 (function (root) {
@@ -11,8 +11,15 @@
   function makeAI(E, Priv, W) {
     var fmt = E.fmt;
     var DISCLAIMER_RULE = '规则模板只整理订单记录，不对证据作判断；最终裁决须由人工复核员作出，任何建议都不会移动积分。';
-    function rName(r) { return E.ROLES[r] ? E.ROLES[r].name : r; }
-    function rFull(r) { return r === 'reviewer' ? '人工复核员' : E.ROLES[r] ? E.ROLES[r].name + ' · ' + E.ROLES[r].title : String(r); }
+    // 名字：平台身份（复核员 / 系统）或同学（名单里的真实账号）
+    function rName(r) { if (E.ROLES[r]) return E.ROLES[r].name; var c = W && W.get ? W.get(r) : null; return c ? c.name : String(r || '—'); }
+    // 带这一单里的身份：小禾 · 委托人 / 阿川 · 跑腿人
+    function rFull(r, o) {
+      if (r === 'reviewer') return '人工复核员';
+      if (E.ROLES[r]) return E.ROLES[r].name;
+      var p = o ? E.partyOf(o, r) : null;
+      return rName(r) + (p ? ' · ' + (p === 'client' ? '委托人' : '跑腿人') : '');
+    }
     function chars(s) { return Array.from(String(s == null ? '' : s)); }
     function cap(s, n) { var a = chars(s); return a.length > n ? a.slice(0, n).join('') : a.join(''); }
     function oneLine(s) { return String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(); }
@@ -30,26 +37,26 @@
     }
 
     function eventView(s, e) {
-      var d = e.detail || {};
+      var d = e.detail || {}, o = e.orderId ? s.orders[e.orderId] : null;
       switch (e.type) {
         case 'order_created': return { t: rName(e.actor) + '创建订单', sub: '接单时限 ' + d.timeoutSec + ' 秒 · 截止 ' + E.clock(d.deadline) };
-        case 'funds_frozen': return { t: '积分已冻结', sub: fmt(d.amount) + ' 积分 · 小禾可用 → 本单冻结', fund: true };
-        case 'accepted': return { t: '阿川接单', sub: '距截止还剩 ' + d.secondsLeft + ' 秒，接单倒计时失效' };
-        case 'delivered': return { t: '阿川标记送达', sub: '等待小禾确认收到' };
-        case 'confirmed_release': return { t: '小禾确认收到 · 已放款', sub: fmt(d.amount) + ' 积分 → 阿川', fund: true };
+        case 'funds_frozen': return { t: '积分已冻结', sub: fmt(d.amount) + ' 积分 · ' + rName(e.actor) + '可用 → 本单冻结', fund: true };
+        case 'accepted': return { t: rName(e.actor) + '接单', sub: '距截止还剩 ' + d.secondsLeft + ' 秒，接单倒计时失效' };
+        case 'delivered': return { t: rName(e.actor) + '标记送达', sub: '等待' + rName(o && o.client) + '确认收到' };
+        case 'confirmed_release': return { t: rName(e.actor) + '确认收到 · 已放款', sub: fmt(d.amount) + ' 积分 → ' + rName(o && o.runner), fund: true };
         case 'dispute_opened': return { t: rName(e.actor) + '发起争议', sub: d.reason };
         case 'resolved': return { t: '人工裁决：' + (d.decision === 'refund' ? '退回委托人' : '放款给跑腿人'), sub: fmt(d.amount) + ' 积分 · ' + d.reason, fund: true };
         case 'expired_refund': return { t: '接单超时 · 自动退回', sub: '截止 ' + E.clock(d.deadline) + ' · 实际处理 ' + E.clock(d.processedAt) + (d.lateMs > 2000 ? '（补处理）' : ''), fund: true };
-        case 'limits_updated': return { t: '限额已修改', sub: '单笔 ' + fmt(d.before.perOrder) + ' → ' + fmt(d.after.perOrder) + '，每日 ' + fmt(d.before.daily) + ' → ' + fmt(d.after.daily) };
+        case 'limits_updated': return { t: (d.scope === 'default' ? '平台默认限额已修改' : rName(e.actor) + '修改了自己的限额'), sub: '单笔 ' + fmt(d.before.perOrder) + ' → ' + fmt(d.after.perOrder) + '，每日 ' + fmt(d.before.daily) + ' → ' + fmt(d.after.daily) };
         default: return { t: e.type, sub: '' };
       }
     }
 
     function stepText(o, role, now) {
-      var st = E.nextStep(o, role, now);
+      var st = E.nextStep(o, role, now, rName);
       if (!st) return '';
-      if (st.kind === 'act') return '当前身份（' + rFull(role) + '）可以点「' + st.label + '」';
-      if (st.kind === 'wait') return st.text + (st.switchTo ? '（可切换为' + (st.switchTo === 'reviewer' ? '复核员' : rName(st.switchTo)) + '操作）' : '');
+      if (st.kind === 'act') return '当前账号（' + rFull(role, o) + '）可以点「' + st.label + '」';
+      if (st.kind === 'wait') return st.text;
       return '已结束，不会再结算';
     }
     function focusOrder(s, orderId) {
@@ -58,24 +65,25 @@
       return open.length ? open[open.length - 1] : null;
     }
 
-    /* 担保助手的 context：只放沙盒里的业务事实（虚构的小禾/阿川余额、限额、订单），不含任何同学的隐私字段 */
+    /* 担保助手的 context：只放担保台的业务事实（当前账号与相关同学的虚拟积分余额、限额、订单），不含任何同学的隐私字段 */
     function contextSummary(s, role, orderId, now) {
-      var u = E.dailyUsage(s, now), rep = E.reconcile(s);
+      var mine = role !== 'reviewer' && s.accounts[role] != null;
+      var u = E.dailyUsage(s, now, mine ? role : null), rep = E.reconcile(s);
       var lines = [
-        '当前模拟身份：' + rFull(role),
-        '余额（虚拟积分）：小禾可用 ' + fmt(s.accounts.xiaohe) + '，阿川可用 ' + fmt(s.accounts.achuan) + '，全部冻结 ' + fmt(rep.totals.frozen) + '；期初总额 ' + fmt(rep.totals.initial) + '，账本' + (rep.ok ? '对平' : '异常'),
-        '限额：单笔 ' + fmt(s.limits.perOrder) + '，每日 ' + fmt(u.limit) + '；今日已占用 ' + fmt(u.used) + '，剩余 ' + fmt(u.remaining),
-        '互助单共 ' + s.orderIds.length + ' 单'
+        '当前账号：' + rFull(role) + (role === 'reviewer' ? '（平台管理员）' : ''),
+        (mine ? '我的可用余额（虚拟积分）：' + fmt(s.accounts[role]) + '；' : '') + '担保台冻结中 ' + fmt(rep.totals.frozen) + '；全校开户总额 ' + fmt(rep.totals.expect) + '，账本' + (rep.ok ? '对平' : '异常'),
+        (mine ? '我的限额：单笔 ' + fmt(u.perOrder) + '，每日 ' + fmt(u.limit) + '；今日已占用 ' + fmt(u.used) + '，剩余 ' + fmt(u.remaining) : '平台默认限额：单笔 ' + fmt(s.limits.perOrder) + '，每日 ' + fmt(s.limits.daily)),
+        '担保台互助单共 ' + s.orderIds.length + ' 单'
       ];
       var o = orderId && s.orders[orderId];
       if (o) {
-        lines.push('正在查看：' + o.no + '「' + o.title + '」' + fmt(o.amount) + ' 积分，状态「' + E.STATUS[o.status].label + '」' + (o.status === 'pending' ? '，接单剩余 ' + E.secondsLeft(o, now) + ' 秒' : ''));
+        lines.push('正在查看：' + o.no + '「' + o.title + '」' + fmt(o.amount) + ' 积分，委托人' + rName(o.client) + (o.runner ? '，跑腿人' + rName(o.runner) : '，还没人接单') + '，状态「' + E.STATUS[o.status].label + '」' + (o.status === 'pending' ? '，接单剩余 ' + E.secondsLeft(o, now) + ' 秒' : ''));
         lines.push('下一步：' + stepText(o, role, now));
         if (o.dispute) lines.push('争议：' + rName(o.dispute.by) + '发起，原因「' + cap(oneLine(o.dispute.reason), 120) + '」');
-        if (o.resolution) lines.push('结算：' + (o.status === 'released' ? '已放款给阿川' : '已退回小禾') + (o.resolution.by === 'system' ? '（接单超时，系统自动退回）' : o.resolution.by === 'reviewer' ? '（人工裁决）' : '（小禾确认收到）'));
+        if (o.resolution) lines.push('结算：' + (o.status === 'released' ? '已放款给' + rName(o.runner) : '已退回' + rName(o.client)) + (o.resolution.by === 'system' ? '（接单超时，系统自动退回）' : o.resolution.by === 'reviewer' ? '（人工裁决）' : '（' + rName(o.client) + '确认收到）'));
       }
       E.listOrders(s, 'all').slice(-8).forEach(function (x) {
-        lines.push('- ' + x.no + '「' + cap(oneLine(x.title), 30) + '」' + fmt(x.amount) + ' 积分 · ' + E.STATUS[x.status].label + (E.STATUS[x.status].open ? ' · ' + stepText(x, role, now) : ''));
+        lines.push('- ' + x.no + '「' + cap(oneLine(x.title), 30) + '」' + fmt(x.amount) + ' 积分 · ' + rName(x.client) + (x.runner ? ' → ' + rName(x.runner) : '') + ' · ' + E.STATUS[x.status].label + (E.STATUS[x.status].open ? ' · ' + stepText(x, role, now) : ''));
       });
       return cap(lines.join('\n'), 3800);
     }
@@ -85,9 +93,9 @@
       var o = s.orders[orderId];
       if (!o || !o.dispute) return null;
       return {
-        order: { no: o.no, title: o.title, amount: fmt(o.amount), status: E.STATUS[o.status].label, client: '小禾（委托人）', runner: '阿川（跑腿人）', createdAt: o.createdAt, acceptedAt: o.acceptedAt || null, deliveredAt: o.deliveredAt || null },
+        order: { no: o.no, title: o.title, amount: fmt(o.amount), status: E.STATUS[o.status].label, client: rName(o.client) + '（委托人）', runner: o.runner ? rName(o.runner) + '（跑腿人）' : '（无人接单）', createdAt: o.createdAt, acceptedAt: o.acceptedAt || null, deliveredAt: o.deliveredAt || null },
         events: E.orderTimeline(s, orderId).map(function (e) { var v = eventView(s, e); return { time: e.at, actor: rName(e.actor), text: v.t + (v.sub ? '：' + v.sub : '') }; }),
-        dispute: { by: rFull(o.dispute.by), reason: o.dispute.reason, at: o.dispute.at }
+        dispute: { by: rFull(o.dispute.by, o), reason: o.dispute.reason, at: o.dispute.at }
       };
     }
     /* 规则模板版复核材料：只罗列订单记录里的事实，不作倾向判断 */
@@ -96,8 +104,8 @@
       if (!o || !o.dispute) return null;
       var d = o.dispute;
       var facts = ['订单 ' + o.no + '「' + cap(o.title, 30) + '」冻结 ' + fmt(o.amount) + ' 积分，争议期间继续冻结',
-        o.acceptedAt ? '阿川 ' + E.clock(o.acceptedAt) + ' 接单' : '阿川尚未接单',
-        o.deliveredAt ? '阿川 ' + E.clock(o.deliveredAt) + ' 标记送达' : '阿川未标记送达',
+        o.acceptedAt ? rName(o.runner) + ' ' + E.clock(o.acceptedAt) + ' 接单' : '还没有人接单',
+        o.deliveredAt ? rName(o.runner) + ' ' + E.clock(o.deliveredAt) + ' 标记送达' : '跑腿人未标记送达',
         rName(d.by) + ' ' + E.clock(d.at) + ' 发起争议（争议前状态：' + (E.STATUS[d.fromStatus] ? E.STATUS[d.fromStatus].label : '—') + '）'];
       var missing = [];
       if (!hasImage) missing.push('交接凭证照片（如取餐点、聊天截图）');
@@ -170,17 +178,18 @@
     /* 规则模板版问答（模型不可用时）：按关键词用实时数据回答，只解释不操作 */
     function localAnswer(q, s, role, orderId, now) {
       q = String(q || '');
-      var o = focusOrder(s, orderId), u = E.dailyUsage(s, now);
+      var mine = role !== 'reviewer' && s.accounts[role] != null;
+      var o = focusOrder(s, orderId), u = E.dailyUsage(s, now, mine ? role : null), rec = E.reconcile(s);
       var here = o ? o.no + '「' + cap(o.title, 20) + '」现在是「' + E.STATUS[o.status].label + '」：' + stepText(o, role, now) + '。' : '目前没有进行中的互助单，可以点「新建互助单」开始。';
       if (/(帮我|替我|给我|直接|你来|你帮|你替).{0,6}(放款|退款|退回|冻结|下单|裁决|转|付)/.test(q)) {
         return '这个我做不到：担保助手不能冻结、放款、退款，也不能以任何方式移动积分，只能解释规则和状态。' + here + '需要操作时，请你在页面底部亲自点按钮。';
       }
       if (/下一步|该谁|怎么办|做什么|怎么操作|进度|现在/.test(q)) return here;
-      if (/区别|冻结|放款|退回|退款/.test(q)) return '冻结：小禾下单时，跑腿费从小禾可用转入本单冻结；放款：小禾确认收到后，冻结转给阿川；退回：接单时限内没人接单，系统自动把冻结原路退回小禾。有争议时继续冻结，由人工复核员裁决退回或放款。';
-      if (/额度|限额|上限|每日|单笔/.test(q)) return '单笔上限 ' + fmt(s.limits.perOrder) + ' 积分（硬上限 50.00，只能下调）；每日上限 ' + fmt(u.limit) + ' 积分，按北京时间自然日统计。今日已占用 ' + fmt(u.used) + '，剩余 ' + fmt(u.remaining) + '；已放款和仍冻结的单占用额度，已退款的单释放额度。';
-      if (/争议|复核|裁决|纠纷|投诉/.test(q)) return '配送中或待确认时，小禾或阿川都可以发起争议并写明原因；之后积分继续冻结，普通确认与超时退回停用，由人工复核员写理由并明确选择退回小禾或放款给阿川。裁决后不可撤销。';
-      if (/超时|倒计时|时限|多久|多长/.test(q)) return '下单时选择接单时限 15 / 30 / 60 秒；时限内没人接单，系统自动把冻结原路退回小禾。接单后倒计时失效，不再自动退款。';
-      if (/余额|多少|账|对平|总额/.test(q)) return '小禾可用 ' + fmt(s.accounts.xiaohe) + '，阿川可用 ' + fmt(s.accounts.achuan) + '，全部冻结 ' + fmt(E.reconcile(s).totals.frozen) + ' 积分；三者之和恒等于期初 120.00，账本从期初独立重放核对。';
+      if (/区别|冻结|放款|退回|退款/.test(q)) return '冻结：委托人下单时，跑腿费从自己的可用余额转入本单冻结；放款：委托人确认收到后，冻结转给接单的跑腿人；退回：接单时限内没人接单，系统自动把冻结原路退回委托人。有争议时继续冻结，由人工复核员裁决退回或放款。';
+      if (/额度|限额|上限|每日|单笔/.test(q)) return (mine ? '你的' : '平台默认') + '单笔上限 ' + fmt(u.perOrder) + ' 积分（硬上限 50.00，只能下调）；每日上限 ' + fmt(u.limit) + ' 积分，按北京时间自然日统计。' + (mine ? '今日已占用 ' + fmt(u.used) + '，剩余 ' + fmt(u.remaining) + '；' : '') + '已放款和仍冻结的单占用额度，已退款的单释放额度。';
+      if (/争议|复核|裁决|纠纷|投诉/.test(q)) return '配送中或待确认时，这单的委托人或跑腿人都可以发起争议并写明原因；之后积分继续冻结，普通确认与超时退回停用，由人工复核员（平台管理员）写理由并明确选择退回委托人或放款给跑腿人。裁决后不可撤销。';
+      if (/超时|倒计时|时限|多久|多长/.test(q)) return '下单时选择接单时限 15 / 30 / 60 秒；时限内没人接单，系统自动把冻结原路退回委托人。接单后倒计时失效，不再自动退款。';
+      if (/余额|多少|账|对平|总额/.test(q)) return (mine ? '你（' + rName(role) + '）现在可用 ' + fmt(s.accounts[role]) + ' 积分，这是你在互助平台上的真实余额；' : '') + '担保台冻结中 ' + fmt(rec.totals.frozen) + ' 积分。全校可用 + 担保台冻结 + 互助单担保 = 开户总额 ' + fmt(rec.totals.expect) + '，账本' + (rec.ok ? '对平' : '异常') + '。';
       return '我可以解释担保规则、当前余额与额度、某一单的进度和下一步该谁操作。' + here;
     }
 
@@ -217,7 +226,9 @@
   var AI = makeAI(E, root.TTPrivacy, root.TTWorld);
 
   var fmt = E.fmt;
-  var ROLES = ['xiaohe', 'achuan', 'reviewer'];
+  // 本页的账号：手机主人（同学 id），或人工复核员（?as=reviewer，须平台管理员登录）
+  function me() { return TT.deskMe ? TT.deskMe() : TT.me(); }
+  function isRv() { return me() === 'reviewer'; }
   var DEFAULT_DRAFT = { title: '帮我带份午饭', amount: '12.00', timeoutSec: 15 };
   var SCENARIOS = [
     { key: 'A', title: '帮我带份午饭', amount: '12.00', timeoutSec: 15 },
@@ -225,7 +236,7 @@
     { key: 'C', title: '帮我带份晚饭', amount: '15.00', timeoutSec: 30 }
   ];
   var DISPUTE_FILLS = ['约定时间已过，尚未收到晚饭。', '送到时饭已经洒了一半。'];
-  var REVIEW_FILLS = ['双方确认本次任务未完成。', '阿川提供了送达记录。'];
+  var REVIEW_FILLS = ['双方确认本次任务未完成。', '跑腿人提供了送达记录。'];
   var DIAGRAM = 'docs/13-escrow/' + encodeURIComponent('状态流转图') + '.svg';
 
   function uid() {
@@ -236,7 +247,7 @@
 
   /* ---------- 页面内存状态（不涉及账目；账目只在快照里） ---------- */
   var ui = {
-    role: 'xiaohe', filter: 'all',
+    filter: 'all',
     draft: copy(DEFAULT_DRAFT), formErr: {}, createReq: uid(),
     review: {}, lim: null, busy: {}, ticking: false, lastCheckAt: null,
     aiFill: { text: '', notes: [], source: null, err: '', pending: false },   // 一句话填单（只填表）
@@ -250,10 +261,9 @@
     loaded = true;
     S.load();
     var saved = ctx.load('escrow/ui', {}) || {};
-    if (ROLES.indexOf(saved.role) >= 0) ui.role = saved.role;
     if (['all', 'open', 'closed'].indexOf(saved.filter) >= 0) ui.filter = saved.filter;
   }
-  function persistUi() { TT.ctx.save('escrow/ui', { role: ui.role, filter: ui.filter }); }
+  function persistUi() { TT.ctx.save('escrow/ui', { filter: ui.filter }); }
 
   function onRoute() { return /^#\/escrow(\/|$)/.test(location.hash); }
 
@@ -275,10 +285,8 @@
   }
   function P(ctx, cents, size) { return ctx.pts(fmt(cents), size || 18); }
   function acctName(a, s) {
-    if (a === 'xiaohe') return '小禾 · 可用';
-    if (a === 'achuan') return '阿川 · 可用';
     if (a.indexOf('order:') === 0) { var o = s.orders[a.slice(6)]; return (o ? o.no : '订单') + ' · 冻结'; }
-    return a;
+    return rName(a) + ' · 可用';
   }
   function roleAva(ctx, r, size) {
     if (r === 'reviewer') return '<span class="ava es-ava-rv" style="width:' + size + 'px;height:' + size + 'px">' + ctx.icon('shield') + '</span>';
@@ -320,7 +328,7 @@
     var s = S.snapshot;
     res.settled.forEach(function (id) {
       var o = s && s.orders[id];
-      if (o) ctx.toast(o.no + ' 接单超时，' + fmt(o.amount) + ' 积分已原路退回小禾', 'info');
+      if (o) ctx.toast(o.no + ' 接单超时，' + fmt(o.amount) + ' 积分已原路退回' + (o.client === me() ? '你' : rName(o.client)), 'info');
     });
   }
 
@@ -372,6 +380,7 @@
     if (!s) return;
     var now = Date.now();
     updateCountdowns(now);
+    if (S.server && isRv() && now - (ui.polledAt || 0) > 2000) { ui.polledAt = now; S.refresh(); }
     var due = s.orderIds.some(function (id) { var o = s.orders[id]; return o.status === 'pending' && now >= o.deadline; });
     if (due && !ui.ticking) {
       ui.ticking = true;
@@ -392,50 +401,64 @@
   }
 
   /* ---------- 公共卡片 ---------- */
-  // 服务模式下登录了小禾 / 阿川 / 管理员：身份由账号决定，不能切换
-  function fixedRole() { return S.server && S.server.fixedActor ? S.server.actor : null; }
-  function roleSeg(ctx, compact) {
+  // 当前账号卡：担保台用的就是这部手机 / 这个标签页的账号（真实余额），切换账号会换成另一位同学
+  function idCard(ctx, compact) {
+    var cls = 'card es-role es-id' + (compact ? ' es-role--compact' : '');
+    var who = me(), sw = '<button type="button" class="btn btn--sm btn--outline es-id__sw" data-act="escrow:switch">' + ctx.icon('swap') + '切换账号</button>';
+    if (S.server && S.server.needAdmin) return rvLogin(ctx, cls, sw);
     if (S.server && S.server.canAct === false) {
-      return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="只读"><div class="note note--amber">' + ctx.icon('lock') + '<span>' + ctx.esc(S.server.denied || '当前账号只能查看') + '</span></div></section>';
+      return '<section class="' + cls + '" aria-label="只读"><div class="note note--amber">' + ctx.icon('lock') + '<span>' + ctx.esc(S.server.denied || '当前账号只能查看') + '</span></div>' + sw + '</section>';
     }
-    var fx = fixedRole();
-    if (fx) {
-      if (ui.role !== fx) ui.role = fx;
-      return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="当前身份">' +
-        '<div class="es-role__head"><span>' + ctx.icon('user') + '当前身份：' + (fx === 'reviewer' ? '平台复核员' : rFull(fx)) + '</span><small>按登录账号确定 · 服务端记账</small></div></section>';
-    }
-    return '<section class="card es-role' + (compact ? ' es-role--compact' : '') + '" aria-label="模拟身份">' +
-      '<div class="es-role__head"><span>' + ctx.icon('swap') + '模拟身份</span><small>演示切换 · 不是登录 · 不动账</small></div>' +
-      '<div class="seg seg--pill es-role__seg" role="group" aria-label="切换模拟身份">' + ROLES.map(function (r) {
-        var on = r === ui.role;
-        return '<button type="button" class="' + (on ? 'on' : '') + '" aria-pressed="' + on + '" data-act="escrow:role" data-role="' + r + '">' + (r === 'reviewer' ? '复核员' : rFull(r)) + '</button>';
-      }).join('') + '</div></section>';
+    var s = S.snapshot, bal = s && s.accounts[who];
+    var sub = who === 'reviewer' ? '平台管理员 · 只裁决争议，不下单不接单' : (S.server ? '真实账号 · 余额就是互助平台上的虚拟积分' : '单机兜底 · 本浏览器里的开户余额');
+    return '<section class="' + cls + '" aria-label="当前账号">' +
+      '<div class="es-id__row">' + roleAva(ctx, who, 36) + '<span class="es-id__t"><b>' + ctx.esc(who === 'reviewer' ? '人工复核员' : rName(who)) + '</b><small>' + sub + '</small></span>' +
+      (bal != null ? '<span class="es-id__bal"><small>可用</small>' + P(ctx, bal, 17) + '</span>' : '') + '</div>' + sw + '</section>';
+  }
+  // 复核员要用平台管理员账号真实登录（演示模式也一样）
+  function rvLogin(ctx, cls, sw) {
+    return '<section class="' + cls + '" aria-label="复核员登录"><div class="es-id__row">' + roleAva(ctx, 'reviewer', 36) +
+      '<span class="es-id__t"><b>人工复核员登录</b><small>用平台管理员账号登录后才能裁决争议</small></span></div>' +
+      '<form class="es-rvlogin" id="esRvForm" novalidate>' +
+      '<input class="input" id="esRvId" data-k="rvId" autocomplete="username" placeholder="管理员账号" value="admin">' +
+      '<input class="input" id="esRvPw" data-k="rvPw" type="password" autocomplete="current-password" placeholder="密码">' +
+      '<button type="submit" class="btn btn--primary btn--sm" data-busy="rvlogin">' + ctx.icon('shield') + '登录</button></form>' +
+      (ui.rvErr ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(ui.rvErr) + '</div>' : '') + sw + '</section>';
   }
 
+  // 我在担保台上冻结中的积分（我是委托人的进行中订单）
+  function myFrozen(s, who) {
+    return s.orderIds.reduce(function (n, id) { var o = s.orders[id]; return n + (o.client === who ? o.frozen : 0); }, 0);
+  }
   function accountsCard(ctx, s) {
-    var rep = E.reconcile(s), t = rep.totals;
+    var rep = E.reconcile(s), t = rep.totals, who = me(), rv = who === 'reviewer';
+    var open = E.listOrders(s, 'open'), disputed = open.filter(function (o) { return o.status === 'disputed'; }).length;
+    var kpis = rv
+      ? '<div class="kpi"><div class="k">进行中</div><div class="v">' + open.length + '<small> 单</small></div></div>' +
+        '<div class="kpi"><div class="k">待裁决</div><div class="v">' + disputed + '<small> 单</small></div></div>'
+      : '<div class="kpi"><div class="k">我的可用</div><div class="v">' + P(ctx, s.accounts[who] || 0, 19) + '</div></div>' +
+        '<div class="kpi"><div class="k">我冻结的</div><div class="v">' + P(ctx, myFrozen(s, who), 19) + '</div></div>';
     return '<section class="card card--pad es-acct" aria-label="账户概览">' +
-      '<h3 class="sec-title">' + ctx.icon('wallet') + '账户概览<small>虚拟积分 · 期初 ' + fmt(t.initial) + '</small></h3>' +
-      '<div class="kpis es-kpis">' +
-      '<div class="kpi"><div class="k">小禾 · 可用</div><div class="v">' + P(ctx, s.accounts.xiaohe, 19) + '</div></div>' +
-      '<div class="kpi"><div class="k">阿川 · 可用</div><div class="v">' + P(ctx, s.accounts.achuan, 19) + '</div></div>' +
-      '<div class="kpi es-kpi-frozen"><div class="k">' + ctx.icon('lock', 'mini') + '冻结中</div><div class="v">' + P(ctx, t.frozen, 19) + '</div></div></div>' +
+      '<h3 class="sec-title">' + ctx.icon('wallet') + (rv ? '担保台概览' : '我的账户') + '<small>' + (S.server ? '和互助单同一本真实账本' : '单机兜底账本') + '</small></h3>' +
+      '<div class="kpis es-kpis">' + kpis +
+      '<div class="kpi es-kpi-frozen"><div class="k">' + ctx.icon('lock', 'mini') + '担保台冻结</div><div class="v">' + P(ctx, t.frozen, 19) + '</div></div></div>' +
       '<button type="button" class="es-recon' + (rep.ok ? '' : ' es-recon--bad') + '" data-act="go" data-to="/escrow/ledger">' +
       ctx.icon(rep.ok ? 'checkCircle' : 'alert') + '<b>' + (rep.ok ? '账本对平' : '对账异常 ' + rep.issues.length + ' 项') + '</b>' +
-      '<span>可用 ' + fmt(t.available) + ' + 冻结 ' + fmt(t.frozen) + ' = ' + fmt(t.available + t.frozen) + '</span>' + ctx.icon('chevRight', 'es-chev') + '</button></section>';
+      '<span>全校 ' + t.accounts + ' 个账户 · 开户总额 ' + fmt(t.expect) + '</span>' + ctx.icon('chevRight', 'es-chev') + '</button></section>';
   }
 
   function quotaCard(ctx, s, now, withLink) {
-    var u = E.dailyUsage(s, now);
+    var who = me(), rv = who === 'reviewer';
+    var u = E.dailyUsage(s, now, rv ? null : who);
     var pct = u.limit ? Math.min(100, Math.round(u.used / u.limit * 100)) : 0;
-    return '<section class="card card--pad es-quota" aria-label="小禾今日额度">' +
-      '<h3 class="sec-title">' + ctx.icon('coins') + '今日额度' + (withLink ? '<button type="button" class="es-link" data-act="go" data-to="/escrow/limits">限额设置' + ctx.icon('chevRight', 'es-chev') + '</button>' : '<small>委托人小禾</small>') + '</h3>' +
+    return '<section class="card card--pad es-quota" aria-label="今日额度">' +
+      '<h3 class="sec-title">' + ctx.icon('coins') + (rv ? '今日全台下单' : '我的今日额度') + (withLink ? '<button type="button" class="es-link" data-act="go" data-to="/escrow/limits">限额设置' + ctx.icon('chevRight', 'es-chev') + '</button>' : '<small>' + (u.own ? '我自己设的限额' : '平台默认限额') + '</small>') + '</h3>' +
       '<div class="es-quota__used"><span>已占用 <b>' + fmt(u.used) + '</b> / ' + fmt(u.limit) + '</span><span class="muted">北京时间 ' + u.day + '</span></div>' +
-      '<div class="bar' + (u.over ? ' es-bar--over' : '') + '" role="progressbar" aria-label="今日额度占用" aria-valuemin="0" aria-valuemax="' + u.limit + '" aria-valuenow="' + u.used + '"><i style="width:' + pct + '%"></i></div>' +
-      (u.over ? '<div class="note note--red es-mt8">' + ctx.icon('alert') + '已超今日额度（上限已下调），暂停新单，历史订单不受影响</div>' : '') +
+      '<div class="bar' + (u.over && !rv ? ' es-bar--over' : '') + '" role="progressbar" aria-label="今日额度占用" aria-valuemin="0" aria-valuemax="' + u.limit + '" aria-valuenow="' + u.used + '"><i style="width:' + pct + '%"></i></div>' +
+      (u.over && !rv ? '<div class="note note--red es-mt8">' + ctx.icon('alert') + '已超今日额度（上限已下调），暂停新单，历史订单不受影响</div>' : '') +
       '<div class="es-two">' +
       '<div class="inset"><span>' + ctx.icon('wallet', 'mini') + '今日剩余</span>' + P(ctx, u.remaining, 18) + '</div>' +
-      '<div class="inset"><span>' + ctx.icon('layers', 'mini') + '单笔上限</span>' + P(ctx, s.limits.perOrder, 18) + '</div></div></section>';
+      '<div class="inset"><span>' + ctx.icon('layers', 'mini') + '单笔上限</span>' + P(ctx, u.perOrder, 18) + '</div></div></section>';
   }
 
   /* ================= 真实模型（SAIG）接入：只填表、只解释、只参谋，不动账 ================= */
@@ -454,7 +477,7 @@
       '<span class="es-ask__t"><b>问问担保助手</b><small>' + ctx.esc(sub) + '</small></span>' + modelTag(ctx) + ctx.icon('chevRight', 'es-chev') + '</button>';
   }
 
-  /* ----- 一句话填单（#/escrow/new）：模型只把一句话变成表单字段，下单仍由小禾自己点 ----- */
+  /* ----- 一句话填单（#/escrow/new）：模型只把一句话变成表单字段，下单仍由委托人自己点 ----- */
   function aiFillCard(ctx) {
     var f = ui.aiFill;
     var out = '';
@@ -552,7 +575,7 @@
     q = String(q || '').replace(/\s+/g, ' ').trim().slice(0, 500);
     var s = S.snapshot;
     if (!q || chat.busy || !s) return;
-    var oid = currentOrderId(), role = ui.role;
+    var oid = currentOrderId(), role = me();
     chat.msgs.push({ role: 'user', content: q });
     var reply = { role: 'assistant', content: '', src: null, note: '', pending: true };
     chat.msgs.push(reply);
@@ -626,7 +649,7 @@
   }
 
   /* ----- 争议复核参谋（复核员视角）：可附凭证图，模型看图整理材料；去向仍由复核员自己选 ----- */
-  var SUG = { refund: ['倾向退回委托人 · 小禾', 'violet'], release: ['倾向放款给跑腿人 · 阿川', 'green'], unclear: ['证据不足，建议补充核实', 'amber'] };
+  var SUG = { refund: ['倾向退回委托人', 'violet'], release: ['倾向放款给跑腿人', 'green'], unclear: ['证据不足，建议补充核实', 'amber'] };
   var CONF = { low: '低', medium: '中', high: '高' };
   function briefState(id) { return ui.brief[id] || (ui.brief[id] = { image: null, imgInfo: '', pending: false, err: '', brief: null, source: null, disclaimer: '', notes: [], withImage: false, at: 0 }); }
   function briefCard(ctx, o) {
@@ -646,7 +669,8 @@
     return html + '</section>';
   }
   function briefBody(ctx, o, st) {
-    var b = st.brief, sg = SUG[b.suggestion] || SUG.unclear;
+    var b = st.brief, sg = (SUG[b.suggestion] || SUG.unclear).slice();
+    if (b.suggestion === 'refund') sg[0] += ' · ' + rName(o.client); else if (b.suggestion === 'release') sg[0] += ' · ' + rName(o.runner);
     var li = function (arr) { return arr.map(function (x) { return '<li>' + ctx.esc(x) + '</li>'; }).join(''); };
     return '<div class="es-brief__out">' +
       '<div class="es-ai__done">' + ctx.aiTag(st.source) + '<span>' + E.clock(st.at) + ' 生成' + (st.withImage && String(st.source).indexOf('saig') === 0 ? ' · 模型已看 1 张凭证图片' : '') + '</span></div>' +
@@ -712,10 +736,10 @@
 
   function fatalPage(ctx) {
     if (S.server && S.server.loading) {
-      return { title: '担保结算台', back: '/me', tab: null, tag: true, html: '<section class="card card--pad">' + ctx.aiThinking('正在从服务端读取担保台…') + '</section>' };
+      return { title: '担保结算台', back: isRv() ? null : '/me', tab: null, tag: true, html: '<section class="card card--pad">' + ctx.aiThinking('正在从服务端读取担保台…') + '</section>' };
     }
     return {
-      title: '担保结算台', back: '/me', tab: null, tag: true,
+      title: '担保结算台', back: isRv() ? null : '/me', tab: null, tag: true,
       html: '<section class="card card--pad" role="alert"><div class="note note--red">' + ctx.icon('alert') + '<span><b>沙盒数据异常，已停止动账</b><br>' + ctx.esc(S.error || '未知原因') + '</span></div>' +
         '<p class="es-p">为避免在损坏数据上继续记账，所有操作已暂停。可以先导出原始数据留档，再重置担保沙盒（只清理本模块数据）。</p>' +
         '<div class="btn-row"><button type="button" class="btn btn--outline btn--md" data-act="escrow:export">' + ctx.icon('download') + '导出原始数据</button>' +
@@ -730,8 +754,19 @@
     return '<button type="button" class="card es-oc" data-mid="oc-' + o.id + '" data-act="go" data-to="/escrow/o/' + o.id + '" aria-label="' + ctx.esc(o.no + ' ' + o.title + ' ' + E.STATUS[o.status].label) + '">' +
       '<span class="es-oc__ic es-tone--' + LIST_TONE[o.status] + '">' + ic(ctx, ST_ICON[o.status]) + '</span>' +
       '<span class="es-oc__body"><b class="es-oc__t">' + ctx.esc(o.title) + '</b>' +
-      '<span class="es-oc__m">' + ctx.esc(o.no) + ' · ' + E.clock(o.createdAt) + ' 下单' + cd + '</span></span>' +
+      '<span class="es-oc__m">' + ctx.esc(rName(o.client) + (o.runner ? ' → ' + rName(o.runner) : '')) + ' · ' + E.clock(o.createdAt) + ' 下单' + cd + '</span>' +
+      (mineTag(o) ? '<span class="es-oc__mine">' + mineTag(o) + '</span>' : '') + '</span>' +
       '<span class="es-oc__r">' + P(ctx, o.amount, 17) + badge(ctx, o.status) + '</span></button>';
+  }
+
+  // 这一单和我的关系
+  function mineTag(o) {
+    var who = me();
+    if (who === 'reviewer') return o.status === 'disputed' ? '待你裁决' : '';
+    if (o.client === who) return '我发的';
+    if (o.runner === who) return '我在跑';
+    if (o.status === 'pending') return '可接单';
+    return '';
   }
 
   TT.page({
@@ -749,9 +784,9 @@
 
       var html = '<div class="hero es-hero"><h2 class="hero__title">下单冻结<br>收货放款</h2>' +
         '<div class="hero__sub">超时自动退回 · 争议转人工 · 每笔有账</div><div class="hero__art es-hero__art">' + ctx.img('tt-wave', 0.66) + '</div></div>';
-      html += roleSeg(ctx);
+      html += idCard(ctx);
       html += askCard(ctx, '规则、余额额度、下一步该谁点 · 只解释，不动账');
-      if (ui.role === 'reviewer' && disputed.length) {
+      if (isRv() && disputed.length) {
         html += '<div class="note note--amber es-banner">' + ctx.icon('flag') + '<span><b>' + disputed.length + ' 笔互助单待人工复核</b><br>' +
           disputed.map(function (o) { return ctx.esc(o.no + ' ' + o.title); }).join('、') + '</span>' +
           '<button type="button" class="btn btn--sm btn--primary" data-act="go" data-to="/escrow/o/' + disputed[0].id + '">去复核</button></div>';
@@ -768,18 +803,19 @@
       html += quotaCard(ctx, s, now, true);
       html += '<section class="card es-tools" aria-label="更多"><div class="list">' +
         '<button type="button" class="list__item" data-act="go" data-to="/escrow/ledger">' + ctx.icon('ledger') + '<span>总账本与对账</span><span class="val">' + (rep.ok ? '对平 ✓' : '异常') + ctx.icon('chevRight', 'chev') + '</span></button>' +
-        '<button type="button" class="list__item" data-act="go" data-to="/escrow/limits">' + ctx.icon('layers') + '<span>限额设置</span><span class="val">单笔 ' + fmt(s.limits.perOrder) + ' · 每日 ' + fmt(s.limits.daily) + ctx.icon('chevRight', 'chev') + '</span></button>' +
+        '<button type="button" class="list__item" data-act="go" data-to="/escrow/limits">' + ctx.icon('layers') + '<span>限额设置</span><span class="val">单笔 ' + fmt(E.limitsOf(s, isRv() ? null : me()).perOrder) + ' · 每日 ' + fmt(E.limitsOf(s, isRv() ? null : me()).daily) + ctx.icon('chevRight', 'chev') + '</span></button>' +
         '<button type="button" class="list__item" data-act="escrow:diagram">' + ctx.icon('route') + '<span>状态流转图</span><span class="val">查看' + ctx.icon('chevRight', 'chev') + '</span></button>' +
-        '<button type="button" class="list__item es-danger" data-act="escrow:reset">' + ic(ctx, 'esRedo') + '<span>重置担保沙盒</span><span class="val">回到 100.00 / 20.00' + ctx.icon('chevRight', 'chev') + '</span></button>' +
+        '<button type="button" class="list__item es-danger" data-act="escrow:reset">' + ic(ctx, 'esRedo') + '<span>重置担保台</span><span class="val">进行中冻结原路退回' + ctx.icon('chevRight', 'chev') + '</span></button>' +
         '</div></section>';
-      html += '<div class="foot-note">虚拟积分沙盒 · 无真实资金 · 小禾、阿川、复核员均为虚构身份</div>';
+      html += '<div class="foot-note">虚拟积分沙盒 · 无真实资金 · 余额与互助单、同学间借送是同一本账</div>';
       return {
-        title: '担保结算台', back: '/me', tab: null, tag: true, html: html,
+        title: '担保结算台', back: isRv() ? null : '/me', tab: null, tag: true, html: html,
         bar: '<div class="btn-row"><button type="button" class="btn btn--outline btn--lg" data-act="go" data-to="/escrow/ledger">' + ctx.icon('ledger') + '总账本</button>' +
-          '<button type="button" class="btn btn--primary btn--lg" data-act="escrow:new">' + ctx.icon('plus') + '新建互助单</button></div>'
+          (isRv() ? '' : '<button type="button" class="btn btn--primary btn--lg" data-act="escrow:new">' + ctx.icon('plus') + '新建互助单</button>') + '</div>'
       };
     },
     actions: ACTIONS,
+    onSubmit: function (ctx, form) { if (form.id === 'esRvForm') rvSubmit(ctx); },
     mount: function (ctx) { mountCommon(ctx, 'home'); }
   });
 
@@ -790,15 +826,15 @@
     if (!p.ok) {
       return '<div class="es-checks"><div class="es-chk es-chk--bad">' + ctx.icon('alert') + '<span>' + ctx.esc(p.error) + '</span></div></div>';
     }
-    var u = E.dailyUsage(s, now);
+    var who = me(), u = E.dailyUsage(s, now, who), bal = s.accounts[who] || 0;
     var lines = [];
-    var perOk = p.value <= s.limits.perOrder;
-    lines.push([perOk, perOk ? '不超过单笔上限 ' + fmt(s.limits.perOrder) : '超过单笔上限 ' + fmt(s.limits.perOrder) + ' 积分']);
+    var perOk = p.value <= u.perOrder;
+    lines.push([perOk, perOk ? '不超过单笔上限 ' + fmt(u.perOrder) : '超过单笔上限 ' + fmt(u.perOrder) + ' 积分']);
     var dayOk = u.used + p.value <= u.limit;
     lines.push([dayOk, dayOk ? '今日剩余 ' + fmt(u.remaining) + '，下单后剩 ' + fmt(u.remaining - p.value) :
       (u.over ? '今日已超额度（已占用 ' + fmt(u.used) + ' / 上限 ' + fmt(u.limit) + '），暂停新单' : '超过今日剩余额度 ' + fmt(u.remaining) + ' 积分（已占用 ' + fmt(u.used) + ' / ' + fmt(u.limit) + '）')]);
-    var balOk = p.value <= s.accounts.xiaohe;
-    lines.push([balOk, balOk ? '小禾可用 ' + fmt(s.accounts.xiaohe) + ' 足够' : '小禾可用余额不足（可用 ' + fmt(s.accounts.xiaohe) + ' 积分）']);
+    var balOk = p.value <= bal;
+    lines.push([balOk, balOk ? rName(who) + '可用 ' + fmt(bal) + ' 足够' : rName(who) + '可用余额不足（可用 ' + fmt(bal) + ' 积分）']);
     return '<div class="es-checks" aria-live="polite">' + lines.map(function (l) {
       return '<div class="es-chk' + (l[0] ? '' : ' es-chk--bad') + '">' + ctx.icon(l[0] ? 'checkCircle' : 'alert') + '<span>' + ctx.esc(l[1]) + '</span></div>';
     }).join('') + '</div>';
@@ -813,9 +849,9 @@
       '<div class="hint es-sum__hint">' + ctx.icon('info') + '下单即冻结，确认收到后才放款</div>';
   }
   function walletHtml(ctx, s) {
-    var p = E.parseAmount(ui.draft.amount, '跑腿费');
-    return '<span class="es-wallet__ic">' + ctx.icon('coins') + '</span><div><b>虚拟积分账户</b><div class="muted es-wallet__sub">沙盒 · 无真实资金</div><div class="muted es-wallet__sub">小禾可用 ' + fmt(s.accounts.xiaohe) +
-      (p.ok && p.value <= s.accounts.xiaohe ? ' → 下单后 ' + fmt(s.accounts.xiaohe - p.value) : '') + '</div></div><span class="es-radio" aria-hidden="true"><b></b></span>';
+    var p = E.parseAmount(ui.draft.amount, '跑腿费'), who = me(), bal = s.accounts[who] || 0;
+    return '<span class="es-wallet__ic">' + ctx.icon('coins') + '</span><div><b>' + ctx.esc(rName(who)) + '的虚拟积分账户</b><div class="muted es-wallet__sub">' + (S.server ? '真实余额 · 和互助单同一本账 · 无真实资金' : '单机兜底 · 无真实资金') + '</div><div class="muted es-wallet__sub">可用 ' + fmt(bal) +
+      (p.ok && p.value <= bal ? ' → 下单后 ' + fmt(bal - p.value) : '') + '</div></div><span class="es-radio" aria-hidden="true"><b></b></span>';
   }
   function payLabel() { return '下单并冻结'; }
   // 只更新预览，不整页重绘（避免打断输入）
@@ -843,7 +879,7 @@
       if (bad) bad.focus();
       return;
     }
-    act(ctx, { type: 'create', actor: ui.role, title: d.title, amount: d.amount, timeoutSec: d.timeoutSec, requestId: ui.createReq }, 'create').then(function (res) {
+    act(ctx, { type: 'create', actor: me(), title: d.title, amount: d.amount, timeoutSec: d.timeoutSec, requestId: ui.createReq }, 'create').then(function (res) {
       if (!res) return;
       if (res.ok) {
         var o = S.snapshot.orders[res.result.orderId];
@@ -869,11 +905,11 @@
       if (!s) return fatalPage(ctx);
       var now = Date.now(), d = ui.draft, er = ui.formErr;
       var p = E.parseAmount(d.amount, '跑腿费');
-      var html = '<div class="hero es-hero es-hero--new"><h2 class="hero__title">新建互助单</h2><div class="hero__sub">委托人 小禾 · 跑腿人 阿川</div>' +
+      var html = '<div class="hero es-hero es-hero--new"><h2 class="hero__title">新建互助单</h2><div class="hero__sub">委托人 ' + ctx.esc(isRv() ? '—' : rName(me())) + ' · 跑腿人：谁接单就是谁</div>' +
         '<div class="hero__art es-hero__art--parcel">' + ctx.img('tt-parcel', 0.82) + '</div></div>';
-      if (ui.role !== 'xiaohe') {
-        html += '<div class="note note--amber es-banner">' + ctx.icon('alert') + '<span>下单只能由委托人小禾操作，当前为' + rFull(ui.role) + '</span>' +
-          '<button type="button" class="btn btn--sm btn--outline" data-act="escrow:role" data-role="xiaohe">切换为小禾</button></div>';
+      if (isRv()) {
+        html += '<div class="note note--amber es-banner">' + ctx.icon('alert') + '<span>人工复核员不能下单，请切换到同学账号</span>' +
+          '<button type="button" class="btn btn--sm btn--outline" data-act="escrow:switch">' + ctx.icon('swap') + '切换账号</button></div>';
       }
       html += aiFillCard(ctx);
       html += '<form class="card card--pad es-form" id="esNewForm" novalidate aria-label="互助单信息">' +
@@ -910,16 +946,17 @@
   /* ================= /escrow/o/:id 订单详情 ================= */
   var HERO = {
     pending: { art: 'tt-peek', scale: 0.92, head: '积分已冻结，等待跑腿人接单' },
-    delivering: { art: 'tt-parcel', scale: 0.7, head: '阿川已接单，配送中' },
-    confirming: { art: 'tt-hello', scale: 0.74, head: '阿川已送达，待小禾确认收到' },
+    delivering: { art: 'tt-parcel', scale: 0.7, head: '{r}已接单，配送中' },
+    confirming: { art: 'tt-hello', scale: 0.74, head: '{r}已送达，待{c}确认收到' },
     disputed: { art: 'tt-bubble', scale: 0.54, head: '争议处理中，积分继续冻结' },
     released: { art: 'tt-star', scale: 0.74, head: '已放款 · 终态' },
     refunded: { art: 'tt-cheer', scale: 0.86, head: '已退款 · 终态' }
   };
   function heroCard(ctx, o) {
     var h = HERO[o.status];
+    var head = h.head.replace('{r}', rName(o.runner)).replace('{c}', rName(o.client));
     return '<div class="hero es-ohero es-ohero--' + o.status + '">' + badge(ctx, o.status, true) +
-      '<h2 class="hero__title">' + ctx.esc(o.title) + '</h2><div class="hero__sub">' + h.head + '</div>' +
+      '<h2 class="hero__title">' + ctx.esc(o.title) + '</h2><div class="hero__sub">' + ctx.esc(head) + '</div>' +
       '<div class="es-ohero__meta">' + ctx.esc(o.no) + ' · ' + E.clock(o.createdAt) + ' 下单</div>' +
       '<div class="hero__art">' + ctx.img(h.art, h.scale) + '</div></div>';
   }
@@ -927,7 +964,7 @@
     var left = E.secondsLeft(o, now);
     var pct = Math.max(0, Math.min(100, (o.deadline - now) / (o.timeoutSec * 1000) * 100));
     return '<section class="card es-cd' + (left <= 5 ? ' es-cd--urgent' : '') + '" aria-label="接单倒计时">' +
-      '<div class="es-cd__l">' + ctx.icon('clock') + '<div><b>接单倒计时</b><div class="muted">截止 <time>' + E.clock(o.deadline) + '</time> · 超时原路退回小禾</div></div></div>' +
+      '<div class="es-cd__l">' + ctx.icon('clock') + '<div><b>接单倒计时</b><div class="muted">截止 <time>' + E.clock(o.deadline) + '</time> · 超时原路退回' + ctx.esc(rName(o.client)) + '</div></div></div>' +
       '<b class="es-cd__v" role="timer" data-es-deadline="' + o.deadline + '">' + mmss(left) + '</b>' +
       '<div class="bar es-cd__bar"><i data-es-deadline="' + o.deadline + '" data-es-total="' + (o.timeoutSec * 1000) + '" style="width:' + pct.toFixed(1) + '%"></i></div></section>';
   }
@@ -935,7 +972,7 @@
     var r = o.resolution, released = o.status === 'released';
     var reason = r.by === 'system' ? '接单时限内无人接单，系统自动原路退回' : r.by === 'reviewer' ? '人工复核裁决：' + r.reason : '委托人确认收到';
     var method = r.by === 'system' ? '自动超时退回' : r.by === 'reviewer' ? '人工裁决' : '确认收到后放款';
-    var rows = [['去向', fmt(o.amount) + ' 积分 → ' + (released ? '阿川（跑腿人）' : '小禾（委托人）')], ['结算原因', reason]];
+    var rows = [['去向', fmt(o.amount) + ' 积分 → ' + (released ? rName(o.runner) + '（跑腿人）' : rName(o.client) + '（委托人）')], ['结算原因', reason]];
     if (r.by === 'system') {
       rows.push(['接单截止', E.stamp(r.deadline)]);
       rows.push(['实际处理', E.stamp(r.at)]);
@@ -946,47 +983,49 @@
     return '<section class="card es-result" aria-label="结算结果">' +
       '<div class="es-result__amt"><span class="es-result__ic' + (released ? ' es-result__ic--g' : '') + '">' + ic(ctx, released ? 'checkCircle' : 'esBack') + '</span>' +
       '<span class="price es-result__p">' + fmt(o.amount) + '<small>积分</small></span></div>' +
-      '<div class="es-result__to">' + (released ? '已放款给阿川（跑腿人）· 已到账' : '原路退回小禾（委托人）· 已到账') + '</div>' +
+      '<div class="es-result__to">' + ctx.esc(released ? '已放款给' + rName(o.runner) + '（跑腿人）· 已到账' : '原路退回' + rName(o.client) + '（委托人）· 已到账') + '</div>' +
       '<div class="note es-result__note">' + ctx.icon('info') + method + ' · 冻结已归零，不再结算</div>' +
       '<dl class="es-facts">' + rows.map(function (x) { return '<dt>' + x[0] + '</dt><dd' + (x[0] === '交易号' ? ' class="es-mono"' : '') + '>' + ctx.esc(x[1]) + '</dd>'; }).join('') + '</dl></section>';
   }
   function flowCard(ctx, s, o) {
     var st = o.status, vCls = '', vLabel = '本单冻结', vIcon = 'lock', note = '', ld = '', rd = '';
-    if (st === 'pending') note = '超时无人接单 → 积分原路退回小禾';
-    else if (st === 'delivering' || st === 'confirming') note = '接单后不设超时退款；小禾确认收到后才放款';
+    var cn = rName(o.client), rn = o.runner ? rName(o.runner) : '跑腿人';
+    if (st === 'pending') note = '超时无人接单 → 积分原路退回' + cn;
+    else if (st === 'delivering' || st === 'confirming') note = '接单后不设超时退款；' + cn + '确认收到后才放款';
     else if (st === 'disputed') { vCls = ' es-vault--amber'; vLabel = '争议冻结'; note = '复核前不会自动放款或退回'; }
     else if (st === 'released') { vCls = ' es-vault--empty'; vIcon = 'checkCircle'; rd = '+' + fmt(o.amount) + ' 放款'; note = '本单冻结已归零，不会再次结算'; }
-    else if (st === 'refunded') { vCls = ' es-vault--empty'; vIcon = 'esBack'; ld = '+' + fmt(o.amount) + ' 退回'; note = (o.resolution && o.resolution.by === 'system' ? '超时已原路退回小禾' : '裁决退回委托人小禾') + '，冻结已归零'; }
+    else if (st === 'refunded') { vCls = ' es-vault--empty'; vIcon = 'esBack'; ld = '+' + fmt(o.amount) + ' 退回'; note = (o.resolution && o.resolution.by === 'system' ? '超时已原路退回' + cn : '裁决退回委托人' + cn) + '，冻结已归零'; }
     function acct(label, v, delta) {
       // 数字带 data-count：放款 / 退回时托管里的积分滚到对方账户
       return '<div class="es-flow__acct"><span class="k">' + label + '</span><b data-count>' + fmt(v) + '</b>' + (delta ? '<em>' + delta + '</em>' : '<em class="es-ghost">·</em>') + '</div>';
     }
     return '<section class="card card--pad" aria-label="资金托管"><h3 class="sec-title">' + ctx.icon('wallet') + '资金托管<small>单位：积分</small></h3>' +
-      '<div class="es-flow" role="group" aria-label="资金流向">' + acct('小禾 · 可用', s.accounts.xiaohe, ld) +
+      '<div class="es-flow" role="group" aria-label="资金流向">' + acct(ctx.esc(cn) + ' · 可用', s.accounts[o.client] || 0, ld) +
       '<span class="es-flow__arr">' + ctx.icon('chevRight') + '</span>' +
       '<div class="es-vault' + vCls + '"><span class="k">' + ic(ctx, vIcon, 'mini') + vLabel + '</span><b data-count>' + fmt(o.frozen) + '</b><em>订单 ' + fmt(o.amount) + '</em></div>' +
-      '<span class="es-flow__arr">' + ctx.icon('chevRight') + '</span>' + acct('阿川 · 可用', s.accounts.achuan, rd) + '</div>' +
+      '<span class="es-flow__arr">' + ctx.icon('chevRight') + '</span>' + (o.runner ? acct(ctx.esc(rn) + ' · 可用', s.accounts[o.runner] || 0, rd) : '<div class="es-flow__acct"><span class="k">跑腿人</span><b>—</b><em class="es-ghost">待接单</em></div>') + '</div>' +
       '<div class="hint es-flow__note">' + ctx.icon('info') + note + '</div></section>';
   }
   /* 履约进度：由订单字段推导，与状态机一一对应 */
   function orderSteps(o) {
     var st = o.status, r = o.resolution, d = o.dispute;
-    var L = [{ t: '下单冻结', sub: '小禾冻结 ' + fmt(o.amount) + ' 积分', at: o.createdAt, state: 'done' }];
+    var cn = rName(o.client), rn = o.runner ? rName(o.runner) : '跑腿人';
+    var L = [{ t: '下单冻结', sub: cn + '冻结 ' + fmt(o.amount) + ' 积分', at: o.createdAt, state: 'done' }];
     if (st === 'refunded' && r && r.by === 'system') {
       L.push({ t: '接单超时', sub: '截止 ' + E.clock(r.deadline || o.deadline) + ' 前无人接单 · 系统判定', at: r.deadline || o.deadline, state: 'done', amber: true });
-      L.push({ t: '原路退回小禾', sub: fmt(o.amount) + ' 积分 · ' + (r.lateMs > 2000 ? '重新打开后补处理' : '到期自动处理'), at: r.at, state: 'done' });
+      L.push({ t: '原路退回' + cn, sub: fmt(o.amount) + ' 积分 · ' + (r.lateMs > 2000 ? '重新打开后补处理' : '到期自动处理'), at: r.at, state: 'done' });
       return L;
     }
-    L.push({ t: '阿川接单', sub: o.acceptedAt ? '接单倒计时随即失效' : '截止 ' + E.clock(o.deadline) + ' 前接单', at: o.acceptedAt, state: o.acceptedAt ? 'done' : 'now' });
+    L.push({ t: o.runner ? rn + '接单' : '同学接单', sub: o.acceptedAt ? '接单倒计时随即失效' : '截止 ' + E.clock(o.deadline) + ' 前，除' + cn + '外谁都可以接', at: o.acceptedAt, state: o.acceptedAt ? 'done' : 'now' });
     if (d) {
       if (o.deliveredAt) L.push({ t: '标记送达', at: o.deliveredAt, state: 'done' });
       L.push({ t: rName(d.by) + '发起争议', sub: d.reason, at: d.at, state: 'done', amber: true });
       L.push({ t: '人工复核', sub: r ? '裁决：' + (st === 'refunded' ? '退回委托人' : '放款给跑腿人') + ' · ' + r.reason : '积分继续冻结，等待复核员裁决', at: r ? r.at : null, state: r ? 'done' : 'now' });
-      if (r) L.push({ t: st === 'released' ? '已放款给阿川' : '已退回小禾', sub: fmt(o.amount) + ' 积分', at: r.at, state: 'done' });
+      if (r) L.push({ t: st === 'released' ? '已放款给' + rn : '已退回' + cn, sub: fmt(o.amount) + ' 积分', at: r.at, state: 'done' });
       return L;
     }
-    L.push({ t: '标记送达', sub: st === 'delivering' ? '阿川配送中' : '', at: o.deliveredAt, state: o.deliveredAt ? 'done' : st === 'delivering' ? 'now' : 'todo' });
-    L.push({ t: '小禾确认收到 · 放款', sub: st === 'released' ? fmt(o.amount) + ' 积分 → 阿川' : '确认后才放款给阿川', at: st === 'released' && r ? r.at : null, state: st === 'released' ? 'done' : st === 'confirming' ? 'now' : 'todo' });
+    L.push({ t: '标记送达', sub: st === 'delivering' ? rn + '配送中' : '', at: o.deliveredAt, state: o.deliveredAt ? 'done' : st === 'delivering' ? 'now' : 'todo' });
+    L.push({ t: cn + '确认收到 · 放款', sub: st === 'released' ? fmt(o.amount) + ' 积分 → ' + rn : '确认后才放款给' + rn, at: st === 'released' && r ? r.at : null, state: st === 'released' ? 'done' : st === 'confirming' ? 'now' : 'todo' });
     return L;
   }
   function stepsCard(ctx, o) {
@@ -999,8 +1038,8 @@
   }
   function partiesCard(ctx, o) {
     var rows = [
-      ['user', '委托人：', '<span class="es-who">' + ctx.av('xiaohe', 24) + '小禾</span>'],
-      ['user', '跑腿人：', '<span class="es-who">' + ctx.av('achuan', 24) + '阿川</span>'],
+      ['user', '委托人：', '<span class="es-who">' + ctx.av(o.client, 24) + ctx.esc(rName(o.client)) + (o.client === me() ? '（我）' : '') + '</span>'],
+      ['user', '跑腿人：', o.runner ? '<span class="es-who">' + ctx.av(o.runner, 24) + ctx.esc(rName(o.runner)) + (o.runner === me() ? '（我）' : '') + '</span>' : '<span class="muted">还没有人接单</span>'],
       ['coins', '跑腿费：', fmt(o.amount) + ' 积分（虚拟）'],
       ['clock', '接单时限：', o.timeoutSec + ' 秒 · 截止 ' + E.clock(o.deadline)]
     ];
@@ -1050,32 +1089,34 @@
       (r.err.reason ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(r.err.reason) + '</div>' : '') +
       '<div class="chips es-fills">' + REVIEW_FILLS.map(function (t, i) { return '<button type="button" class="chip chip--line" data-act="escrow:fill-review" data-id="' + o.id + '" data-i="' + i + '">' + ctx.esc(t) + '</button>'; }).join('') + '</div>' +
       '<div class="field"><span id="esLblDec">积分去向（不预选，请明确选择）</span><div class="es-decs" role="radiogroup" aria-labelledby="esLblDec">' +
-      opt('refund', 'xiaohe', '退回委托人 · 小禾') + opt('release', 'achuan', '放款给跑腿人 · 阿川') + '</div></div>' +
+      opt('refund', o.client, '退回委托人 · ' + rName(o.client)) + opt('release', o.runner, '放款给跑腿人 · ' + rName(o.runner)) + '</div></div>' +
       (r.err.decision ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(r.err.decision) + '</div>' : '') + '</form>';
   }
 
   function detailBar(ctx, s, o, now) {
-    var step = E.nextStep(o, ui.role, now);
+    var who = me();
+    var step = E.nextStep(o, who, now, rName);
     var done = !E.STATUS[o.status].open;
-    var canDispute = E.canDispute(o, ui.role);
+    var canDispute = E.canDispute(o, who);
     var dispBtn = '<button type="button" class="btn btn--outline btn--lg" data-act="escrow:dispute" data-id="' + o.id + '">' + ctx.icon('flag') + '发起争议</button>';
-    if (o.status === 'disputed' && ui.role === 'reviewer') {
+    if (S.server && S.server.canAct === false) return '<div class="es-wait">' + ctx.icon('lock') + '<span>' + ctx.esc(S.server.denied || '当前账号只能查看') + '</span></div>';
+    if (o.status === 'disputed' && who === 'reviewer') {
       return '<div class="es-barhint es-barhint--warn">' + ctx.icon('alert') + '裁决后不可撤销，记录保留在时间线与流水</div>' +
         '<button type="button" class="btn btn--primary btn--lg btn--block" data-act="escrow:resolve" data-id="' + o.id + '" data-busy="resolve:' + o.id + '">' + ctx.icon('shield') + '确认裁决</button>';
     }
     if (step.kind === 'act') {
-      var hint = { accept: '接单只改状态、不动账；接单后原倒计时失效', deliver: '标记送达不动账，等待小禾确认收到', confirm: '确认后放款 ' + fmt(o.amount) + ' 积分给阿川（跑腿人）' }[step.action];
+      var hint = { accept: '以' + rName(who) + '的账号接单：只改状态、不动账；接单后原倒计时失效', deliver: '标记送达不动账，等待' + rName(o.client) + '确认收到', confirm: '确认后放款 ' + fmt(o.amount) + ' 积分给' + rName(o.runner) + '（跑腿人）' }[step.action];
       var main = '<button type="button" class="btn btn--primary btn--lg' + (canDispute ? '' : ' btn--block') + '" data-act="escrow:' + step.action + '" data-id="' + o.id + '" data-busy="' + step.action + ':' + o.id + '">' + step.label + '</button>';
       return (hint ? '<div class="es-barhint">' + ctx.icon('info') + hint + '</div>' : '') + (canDispute ? '<div class="btn-row">' + dispBtn + main + '</div>' : main);
     }
     if (step.kind === 'wait') {
       return '<div class="es-wait">' + ctx.icon('clock') + '<span>' + ctx.esc(step.text) + '</span>' +
-        (step.switchTo ? '<button type="button" class="btn btn--sm btn--outline" data-act="escrow:role" data-role="' + step.switchTo + '">' + ctx.icon('swap') + '切换为' + (step.switchTo === 'reviewer' ? '复核员' : rName(step.switchTo)) + '</button>' : '') + '</div>' +
+        (step.who && step.who !== who ? '<button type="button" class="btn btn--sm btn--outline" data-act="escrow:switch" data-to="' + step.who + '">' + ctx.icon('swap') + '换成' + (step.who === 'reviewer' ? '复核员' : ctx.esc(rName(step.who))) + '</button>' : '') + '</div>' +
         (canDispute ? dispBtn.replace('btn--lg"', 'btn--lg btn--block"') : '');
     }
     if (done) {
       return '<div class="btn-row"><button type="button" class="btn btn--outline btn--lg" data-act="go" data-to="/escrow/ledger">' + ctx.icon('ledger') + '总账本</button>' +
-        '<button type="button" class="btn btn--primary btn--lg" data-act="escrow:new">' + ctx.icon('plus') + '再建一单</button></div>';
+        (who === 'reviewer' ? '' : '<button type="button" class="btn btn--primary btn--lg" data-act="escrow:new">' + ctx.icon('plus') + '再建一单</button>') + '</div>';
     }
     return '';
   }
@@ -1095,13 +1136,13 @@
         };
       }
       var now = Date.now();
-      var html = roleSeg(ctx, true) + heroCard(ctx, o);
+      var html = idCard(ctx, true) + heroCard(ctx, o);
       if (o.status === 'pending') html += countdownCard(ctx, o, now);
       if (!E.STATUS[o.status].open) html += resultCard(ctx, o);
       if (o.status === 'disputed') {
         html += '<div class="note note--amber es-frozen-note">' + ctx.icon('lock') + '<span><b>持续冻结 ' + fmt(o.frozen) + ' 积分</b><br>' + rName(o.dispute.by) + '发起争议：' + ctx.esc(o.dispute.reason) +
           '<br><small>复核前不会自动放款或退回；普通确认与超时退回已停用</small></span></div>';
-        if (ui.role === 'reviewer') html += reviewCard(ctx, o) + briefCard(ctx, o);
+        if (isRv() && !(S.server && S.server.canAct === false)) html += reviewCard(ctx, o) + briefCard(ctx, o);
       }
       html += askCard(ctx, o.status === 'disputed' ? '争议怎么处理、积分会去哪 · 只解释，不动账' : E.STATUS[o.status].open ? '这单下一步该谁操作？· 只解释，不动账' : '这单的钱是怎么走的？· 只解释，不动账');
       html += flowCard(ctx, s, o) + stepsCard(ctx, o) + partiesCard(ctx, o) + ledgerCard(ctx, s, o);
@@ -1121,7 +1162,7 @@
         if (rv) { rv.reason = el.value; delete rv.err.reason; }
       }
     },
-    onSubmit: function (ctx, form) { if (form.id === 'esReviewForm') doResolve(ctx, form.getAttribute('data-id')); },
+    onSubmit: function (ctx, form) { if (form.id === 'esReviewForm') doResolve(ctx, form.getAttribute('data-id')); else if (form.id === 'esRvForm') rvSubmit(ctx); },
     mount: function (ctx) { mountCommon(ctx, 'order'); }
   });
 
@@ -1138,7 +1179,7 @@
       if (bad) bad.focus();
       return;
     }
-    var to = r.decision === 'refund' ? '退回委托人 · 小禾' : '放款给跑腿人 · 阿川';
+    var to = r.decision === 'refund' ? '退回委托人 · ' + rName(o.client) : '放款给跑腿人 · ' + rName(o.runner);
     ctx.confirm({
       title: '确认裁决？',
       html: '订单 <b>' + ctx.esc(o.no) + '</b>：' + to + '<div class="es-confirm-amt">' + fmt(o.amount) + '<small> 积分</small></div><b>处理理由：</b>' + ctx.esc(r.reason.trim()) +
@@ -1146,7 +1187,7 @@
       ok: '确认裁决'
     }).then(function (yes) {
       if (!yes) return;
-      act(ctx, { type: 'resolve', actor: ui.role, orderId: o.id, decision: r.decision, reason: r.reason }, 'resolve:' + o.id, '裁决完成：' + to + ' ' + fmt(o.amount) + ' 积分').then(function (res) {
+      act(ctx, { type: 'resolve', actor: me(), orderId: o.id, decision: r.decision, reason: r.reason }, 'resolve:' + o.id, '裁决完成：' + to + ' ' + fmt(o.amount) + ' 积分').then(function (res) {
         if (res && res.ok) delete ui.review[id];
       });
     });
@@ -1154,13 +1195,13 @@
 
   /* ================= /escrow/ledger 总账本 ================= */
   var INV = [
-    { t: '总额守恒', f: ['total'], d: function (rep) { var t = rep.totals; return '可用 ' + fmt(t.available) + ' + 冻结 ' + fmt(t.frozen) + ' = 期初 ' + fmt(t.initial) + '（差额 ' + fmt(t.diff) + '）'; } },
-    { t: '账户余额 = 流水重放', f: ['accounts.xiaohe', 'accounts.achuan'], d: function (rep) { return '小禾 ' + fmt(rep.replay.xiaohe) + ' · 阿川 ' + fmt(rep.replay.achuan) + '，与快照一致且非负'; } },
+    { t: '全校总额守恒', f: ['total'], d: function (rep) { var t = rep.totals; return '可用 ' + fmt(t.available) + ' + 担保台冻结 ' + fmt(t.frozen) + ' + 互助单担保 ' + fmt(t.other) + ' = 开户 ' + fmt(t.expect) + '（差额 ' + fmt(t.diff) + '）'; } },
+    { t: '每个账户余额非负', f: ['balance'], d: function (rep) { return rep.totals.accounts + ' 个真实账户逐一检查'; }, any: /^accounts\./ },
     { t: '每单恰好冻结一次、最多结算一次', f: ['freeze.count', 'freeze.order', 'settle.count', 'settle.order', 'settle.kind'], d: function () { return '退款与放款互斥，先冻结后结算'; } },
     { t: '冻结额与状态对应', f: ['order.frozen', 'order.status'], d: function () { return '未终结 = 订单金额；终态归零'; } },
-    { t: '来源、去向、同额成对', f: ['tx.route', 'tx.amount', 'tx.kind', 'tx.orderId'], d: function () { return '冻结 小禾→本单；放款 本单→阿川；退款 本单→小禾'; } },
+    { t: '来源、去向、同额成对', f: ['tx.route', 'tx.amount', 'tx.kind', 'tx.orderId'], d: function () { return '冻结 委托人→本单；放款 本单→接单的跑腿人；退款 本单→委托人'; } },
     { t: '交易号唯一、序号递增', f: ['tx.id', 'tx.seq'], d: function (rep) { return rep.txCount + ' 笔流水逐笔检查'; } },
-    { t: '变动前后余额连续、非负', f: ['tx.from.before', 'tx.to.before', 'tx.from.after', 'tx.to.after', 'balance'], d: function () { return '每笔「前 → 后」与独立重放一致'; } }
+    { t: '变动前后自洽、本单冻结连续', f: ['tx.order.before', 'tx.from.after', 'tx.to.after'], d: function () { return '每笔「前 → 后」差额等于流水金额；本单冻结按流水连续重放'; } }
   ];
 
   TT.page({
@@ -1173,25 +1214,30 @@
       var rep = E.reconcile(s), t = rep.totals, ok = rep.ok, now = Date.now();
       var html = '<section class="hero es-rhero' + (ok ? '' : ' es-rhero--bad') + '" aria-label="对账结论">' +
         '<div class="es-rhero__st"><span class="es-rhero__ic">' + ctx.icon(ok ? 'check' : 'alert') + '</span><b>' + (ok ? '对平 ✓' : '对账异常') + '</b></div>' +
-        '<div class="hero__sub">' + (ui.lastCheckAt ? '上次核对 ' + E.clock(ui.lastCheckAt) : '实时计算') + ' · 从期初独立重放 ' + rep.txCount + ' 笔流水</div>' +
+        '<div class="hero__sub">' + (ui.lastCheckAt ? '上次核对 ' + E.clock(ui.lastCheckAt) : '实时计算') + ' · 逐笔核对 ' + rep.txCount + ' 笔流水 · ' + t.accounts + ' 个真实账户</div>' +
         '<div class="hero__art">' + ctx.img('tt-starhug', 0.62) + '</div></section>' +
         '<div class="kpis es-kpis4">' +
-        '<div class="kpi"><div class="k">期初总额</div><div class="v">' + fmt(t.initial) + '</div></div>' +
-        '<div class="kpi"><div class="k">双方可用</div><div class="v">' + fmt(t.available) + '</div></div>' +
-        '<div class="kpi"><div class="k">在途冻结</div><div class="v">' + fmt(t.frozen) + '</div></div>' +
+        '<div class="kpi"><div class="k">开户总额</div><div class="v">' + fmt(t.expect) + '</div></div>' +
+        '<div class="kpi"><div class="k">全校可用</div><div class="v">' + fmt(t.available) + '</div></div>' +
+        '<div class="kpi"><div class="k">冻结 + 担保</div><div class="v">' + fmt(t.frozen + t.other) + '</div></div>' +
         '<div class="kpi' + (t.diff ? ' es-kpi-bad' : ' es-kpi-ok') + '"><div class="k">差额</div><div class="v">' + fmt(t.diff) + '</div></div></div>';
       html += '<section class="card card--pad" aria-label="账本不变量"><h3 class="sec-title">' + ctx.icon('shield') + '账本不变量<small>' + (ok ? '全部通过' : rep.issues.length + ' 项异常') + '</small></h3><ul class="es-inv">' +
         INV.map(function (x) {
-          var good = !rep.issues.some(function (i) { return x.f.indexOf(i.field) >= 0; });
+          var good = !rep.issues.some(function (i) { return x.f.indexOf(i.field) >= 0 || (x.any && x.any.test(i.field)); });
           return '<li class="' + (good ? '' : 'es-inv--bad') + '">' + ctx.icon(good ? 'checkCircle' : 'alert') + '<span><b>' + x.t + '</b><small>' + ctx.esc(x.d(rep)) + '</small></span></li>';
         }).join('') + '</ul></section>';
       if (!ok) {
         html += '<section class="card card--pad" role="alert" aria-label="异常明细"><h3 class="sec-title es-red">' + ctx.icon('alert') + '发现 ' + rep.issues.length + ' 项不一致</h3>' +
           rep.issues.map(function (i) { var o = i.orderId && s.orders[i.orderId]; return '<div class="es-issue"><b>' + ctx.esc((o ? o.no : '全局') + ' · ' + i.field) + '</b><span>预期 ' + ctx.esc(i.expected) + ' · 实值 ' + ctx.esc(i.actual) + '</span><small>' + ctx.esc(i.message) + '</small></div>'; }).join('') + '</section>';
       }
-      html += '<section class="card card--pad" aria-label="可用余额"><h3 class="sec-title">' + ctx.icon('wallet') + '可用余额<small>快照 / 重放</small></h3><div class="es-bals">' +
-        ['xiaohe', 'achuan'].map(function (k) {
-          return '<div class="inset">' + ctx.av(k, 34) + '<span><small>' + rName(k) + ' · ' + E.ROLES[k].title + '</small>' + P(ctx, s.accounts[k], 19) + '<small>重放 ' + fmt(rep.replay[k]) + (rep.replay[k] === s.accounts[k] ? ' ✓' : ' ✗') + '</small></span></div>';
+      // 担保台上出现过的账户（委托人、跑腿人）+ 我：显示真实可用余额
+      var seen = {}, ids = [];
+      [me()].concat(s.orderIds.reduce(function (l, id) { var o = s.orders[id]; return l.concat([o.client, o.runner]); }, [])).forEach(function (k) {
+        if (k && k !== 'reviewer' && !seen[k] && s.accounts[k] != null) { seen[k] = 1; ids.push(k); }
+      });
+      html += '<section class="card card--pad" aria-label="可用余额"><h3 class="sec-title">' + ctx.icon('wallet') + '相关账户<small>真实可用余额</small></h3><div class="es-bals">' +
+        ids.map(function (k) {
+          return '<div class="inset">' + ctx.av(k, 34) + '<span><small>' + ctx.esc(rName(k)) + (k === me() ? '（我）' : '') + '</small>' + P(ctx, s.accounts[k], 19) + '<small>' + (s.accounts[k] >= 0 ? '非负 ✓' : '为负 ✗') + '</small></span></div>';
         }).join('') + '</div></section>';
       var rows = rep.rows.slice().reverse();
       html += '<section class="card card--pad" aria-label="逐单对账"><h3 class="sec-title">' + ctx.icon('clipboard') + '逐单对账<small>' + rows.length + ' 单</small></h3>' +
@@ -1205,7 +1251,7 @@
       html += '<section class="card card--pad" aria-label="全部流水"><h3 class="sec-title">' + ctx.icon('ledger') + '全部流水<small>' + txs.length + ' 笔 · 事件 ' + rep.eventCount + ' 条</small></h3>' + txTable(ctx, s, txs, true) + '</section>';
       html += quotaCard(ctx, s, now, true);
       html += '<section class="card card--pad es-method" aria-label="核对方式"><h3 class="sec-title">' + ctx.icon('info') + '核对方式</h3>' +
-        '<p>从期初余额（小禾 ' + fmt(s.initial.xiaohe) + ' / 阿川 ' + fmt(s.initial.achuan) + '）按序号独立重放全部流水，逐笔校验来源、去向、同额成对、交易号唯一、变动前后连续、非负、订单归属及状态对应的冻结额——两个账户一增一减、总额不变也会报警。</p>' +
+        '<p>担保台和互助单、同学间借送记在同一本真实账本上：每笔担保流水同时写进平台账本（冻结 = 同学 → 担保台，放款 / 退回 = 担保台 → 同学）。这里按序号逐笔校验来源、去向、同额成对、交易号唯一、变动前后自洽、本单冻结连续、订单归属及状态对应的冻结额，再核对全校总额——任何一个账户多了或少了都会报警。</p>' +
         '<p class="muted">金额内部以整数「分」（0.01 积分）计算；轮次 ' + ctx.esc(s.round) + '。</p></section>';
       return {
         title: '总账本', back: '/escrow', tab: null, tag: true, html: html,
@@ -1217,15 +1263,21 @@
   });
 
   /* ================= /escrow/limits 限额设置 ================= */
-  function limInit(s) { if (!ui.lim) ui.lim = { perOrder: fmt(s.limits.perOrder), daily: fmt(s.limits.daily), err: {} }; return ui.lim; }
+  function myLim(s) { return E.limitsOf(s, isRv() ? null : me()); }
+  // 表单草稿：没动过就一直跟着最新数据（刷新页面时服务端快照晚到、别处改了限额都能跟上）；动过就保留输入
+  function limInit(s) {
+    var l = myLim(s), base = l.perOrder + '/' + l.daily;
+    if (!ui.lim || (!ui.lim.dirty && ui.lim.base !== base)) ui.lim = { perOrder: fmt(l.perOrder), daily: fmt(l.daily), err: {}, base: base, dirty: false };
+    return ui.lim;
+  }
   function doSaveLimits(ctx) {
     var s = S.snapshot;
     if (!s) return;
     var f = limInit(s);
-    act(ctx, { type: 'setLimits', actor: ui.role, perOrder: f.perOrder, daily: f.daily }, 'limits').then(function (res) {
+    act(ctx, { type: 'setLimits', actor: me(), perOrder: f.perOrder, daily: f.daily }, 'limits').then(function (res) {
       if (!res) return;
       if (res.ok) {
-        var back = S.snapshot.limits;   // 写后回读
+        var back = myLim(S.snapshot);   // 写后回读
         ui.lim = null;
         ctx.toast('已保存并回读：单笔 ' + fmt(back.perOrder) + ' / 每日 ' + fmt(back.daily), 'ok');
       } else {
@@ -1243,16 +1295,16 @@
       ensureLoaded(ctx);
       var s = S.snapshot;
       if (!s) return fatalPage(ctx);
-      var f = limInit(s), now = Date.now();
-      var html = '<section class="card card--pad" aria-label="当前限额"><h3 class="sec-title">' + ctx.icon('layers') + '当前限额<small>已保存 · ' + E.stamp(s.limits.updatedAt) + '</small></h3>' +
+      var f = limInit(s), now = Date.now(), l = myLim(s), rv = isRv();
+      var html = idCard(ctx, true) + '<section class="card card--pad" aria-label="当前限额"><h3 class="sec-title">' + ctx.icon('layers') + (rv ? '平台默认限额' : l.own ? '我的限额' : '我的限额（沿用平台默认）') + '<small>已保存 · ' + E.stamp(l.updatedAt) + '</small></h3>' +
         '<div class="es-two">' +
-        '<div class="inset"><span>单笔上限</span>' + P(ctx, s.limits.perOrder, 22) + '<small>硬上限 ' + fmt(E.HARD_PER_ORDER) + '，只能下调</small></div>' +
-        '<div class="inset"><span>每日上限</span>' + P(ctx, s.limits.daily, 22) + '<small>默认 ' + fmt(E.DEFAULT_LIMITS.daily) + '</small></div></div></section>';
-      html += '<form class="card card--pad es-form" id="esLimForm" novalidate aria-label="修改限额"><h3 class="sec-title">' + ctx.icon('edit') + '修改限额<small>以' + rFull(ui.role) + '身份保存</small></h3>' +
+        '<div class="inset"><span>单笔上限</span>' + P(ctx, l.perOrder, 22) + '<small>硬上限 ' + fmt(E.HARD_PER_ORDER) + '，只能下调</small></div>' +
+        '<div class="inset"><span>每日上限</span>' + P(ctx, l.daily, 22) + '<small>默认 ' + fmt(E.DEFAULT_LIMITS.daily) + '</small></div></div></section>';
+      html += '<form class="card card--pad es-form" id="esLimForm" novalidate aria-label="修改限额"><h3 class="sec-title">' + ctx.icon('edit') + '修改限额<small>' + (rv ? '复核员改平台默认（没自己设过的同学都用它）' : '只对' + ctx.esc(rName(me())) + '自己下单生效') + '</small></h3>' +
         '<label class="field"><span>单笔上限</span><span class="es-sfx"><input class="input" id="esPer" data-k="es-per" data-keep="no" inputmode="decimal" autocomplete="off" value="' + ctx.esc(f.perOrder) + '"' + (f.err.perOrder ? ' aria-invalid="true"' : '') + '><em>积分</em></span></label>' +
         (f.err.perOrder ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(f.err.perOrder) + '</div>' : '<div class="es-help">不超过 50.00（题设「单笔 50」在沙盒中只对应 50.00 虚拟积分）；等于上限可通过，超过 0.01 即拦截</div>') +
         '<label class="field"><span>每日上限</span><span class="es-sfx"><input class="input" id="esDaily" data-k="es-daily" data-keep="no" inputmode="decimal" autocomplete="off" value="' + ctx.esc(f.daily) + '"' + (f.err.daily ? ' aria-invalid="true"' : '') + '><em>积分</em></span></label>' +
-        (f.err.daily ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(f.err.daily) + '</div>' : '<div class="es-help">按北京时间自然日、按小禾下单日期统计</div>') +
+        (f.err.daily ? '<div class="es-err">' + ctx.icon('alert') + ctx.esc(f.err.daily) + '</div>' : '<div class="es-help">按北京时间自然日、按自己作为委托人的下单日期统计</div>') +
         '<button type="submit" hidden aria-hidden="true" tabindex="-1"></button></form>' +
         '<div class="chips es-scen" aria-label="演示预填（只填表，保存才生效）"><span class="muted">演示预填</span>' +
         '<button type="button" class="chip chip--line" data-act="escrow:limits-fill" data-per="50.01" data-daily="80.00">单笔 50.01（应报错）</button>' +
@@ -1269,32 +1321,26 @@
     onChange: function (ctx, el) {
       var k = el.getAttribute && el.getAttribute('data-k');
       if (!ui.lim) return;
-      if (k === 'es-per') { ui.lim.perOrder = el.value; delete ui.lim.err.perOrder; }
-      else if (k === 'es-daily') { ui.lim.daily = el.value; delete ui.lim.err.daily; }
+      if (k === 'es-per') { ui.lim.perOrder = el.value; ui.lim.dirty = true; delete ui.lim.err.perOrder; }
+      else if (k === 'es-daily') { ui.lim.daily = el.value; ui.lim.dirty = true; delete ui.lim.err.daily; }
     },
-    onSubmit: function (ctx, form) { if (form.id === 'esLimForm') doSaveLimits(ctx); },
+    onSubmit: function (ctx, form) { if (form.id === 'esLimForm') doSaveLimits(ctx); else if (form.id === 'esRvForm') rvSubmit(ctx); },
     mount: function (ctx) { mountCommon(ctx, 'limits'); }
   });
 
   /* ================= 动作（五个页面共用） ================= */
   var defs = {
-    'escrow:role': function (ctx, el) {
-      var r = el.getAttribute('data-role');
-      if (fixedRole()) { ctx.toast('已登录账号的身份由服务端确定，不能切换', 'info'); return; }
-      if (ROLES.indexOf(r) < 0 || r === ui.role) return;
-      ui.role = r; persistUi();
-      refresh();
-      ctx.toast('已切换为' + rFull(r) + '（模拟身份，不动账）', 'info');
+    // 切换账号：换成另一位同学（或复核员）的真实账号，担保台随之换成 TA 的余额与订单（三机演示台里只换这一部手机）
+    'escrow:switch': function (ctx, el) {
+      var to = el.getAttribute('data-to');
+      if (!TT.switchAccount) return;
+      if (to) TT.switchAccount(to, location.hash);
+      else TT.pickAccount(ctx, { reviewer: true }).then(function (id) { if (id) TT.switchAccount(id, location.hash); });
     },
     'escrow:filter': function (ctx, el) { ui.filter = el.getAttribute('data-filter'); persistUi(); refresh(); },
     'escrow:new': function (ctx) {
-      function open() { ui.formErr = {}; ui.createReq = uid(); ctx.go('/escrow/new'); }
-      if (ui.role === 'xiaohe') return open();
-      ctx.confirm({
-        title: '切换为小禾后新建？',
-        html: '新建互助单只能由<b>委托人小禾</b>操作，当前模拟身份是 <b>' + rFull(ui.role) + '</b>。<div class="es-confirm-sub">系统不会借用其他身份下单。确认后先切换身份（不动账），再打开新建表单。</div>',
-        ok: '切换为小禾并新建'
-      }).then(function (yes) { if (!yes) return; ui.role = 'xiaohe'; persistUi(); open(); });
+      if (isRv()) { ctx.toast('人工复核员不能下单，请切换到同学账号', 'info'); return; }
+      ui.formErr = {}; ui.createReq = uid(); ctx.go('/escrow/new');
     },
     'escrow:scenario': function (ctx, el) {
       var sc = SCENARIOS.filter(function (x) { return x.key === el.getAttribute('data-key'); })[0];
@@ -1322,21 +1368,21 @@
     },
     'escrow:accept': function (ctx, el) {
       var id = el.getAttribute('data-id');
-      act(ctx, { type: 'accept', actor: ui.role, orderId: id }, 'accept:' + id, '已接单，开始配送（不动账）');
+      act(ctx, { type: 'accept', actor: me(), orderId: id }, 'accept:' + id, '已用' + rName(me()) + '的账号接单，开始配送（不动账）');
     },
     'escrow:deliver': function (ctx, el) {
-      var id = el.getAttribute('data-id');
-      act(ctx, { type: 'deliver', actor: ui.role, orderId: id }, 'deliver:' + id, '已标记送达，等待小禾确认（不动账）');
+      var id = el.getAttribute('data-id'), o = S.snapshot && S.snapshot.orders[id];
+      act(ctx, { type: 'deliver', actor: me(), orderId: id }, 'deliver:' + id, '已标记送达，等待' + (o ? rName(o.client) : '委托人') + '确认（不动账）');
     },
     'escrow:confirm': function (ctx, el) {
       var s = S.snapshot, o = s && s.orders[el.getAttribute('data-id')];
       if (!o) return;
       ctx.confirm({
         title: '确认收到并放款？',
-        html: '将从订单 <b>' + ctx.esc(o.no) + '</b> 的冻结中放款给 <b>阿川（跑腿人）</b>：<div class="es-confirm-amt">' + fmt(o.amount) + '<small> 积分</small></div><div class="es-confirm-sub">放款后订单进入终态「已放款」，不可撤销、不会再次结算。</div>',
+        html: '将从订单 <b>' + ctx.esc(o.no) + '</b> 的冻结中放款给 <b>' + ctx.esc(rName(o.runner)) + '（跑腿人）</b>：<div class="es-confirm-amt">' + fmt(o.amount) + '<small> 积分</small></div><div class="es-confirm-sub">放款后订单进入终态「已放款」，不可撤销、不会再次结算。</div>',
         ok: '确认放款'
       }).then(function (yes) {
-        if (yes) act(ctx, { type: 'confirm', actor: ui.role, orderId: o.id }, 'confirm:' + o.id, '已放款 ' + fmt(o.amount) + ' 积分给阿川').then(function (res) {
+        if (yes) act(ctx, { type: 'confirm', actor: me(), orderId: o.id }, 'confirm:' + o.id, '已放款 ' + fmt(o.amount) + ' 积分给' + rName(o.runner)).then(function (res) {
           if (res && res.ok && !res.duplicate) setTimeout(function () { ctx.motion.burst(document.querySelector('.es-flow > .es-flow__acct:last-child b')); }, 450);
         });
       });
@@ -1344,14 +1390,14 @@
     'escrow:dispute': function (ctx, el) {
       var s = S.snapshot, o = s && s.orders[el.getAttribute('data-id')];
       if (!o) return;
-      var role = ui.role;
+      var role = me();
       ctx.sheet({
         title: '发起争议 · ' + o.no,
         html: '<div class="note note--amber">' + ctx.icon('lock') + '<span>提交后积分继续冻结 <b>' + fmt(o.amount) + '</b>，普通确认、超时退回与自动放款全部停用，由人工复核员裁决。</span></div>' +
           '<label class="field"><span>争议原因（必填）</span><textarea class="textarea es-ta" id="esDisputeReason" maxlength="' + E.MAX_REASON + '" placeholder="例如：约定时间已过，尚未收到晚饭。"></textarea></label>' +
           '<div class="es-err" id="esDisputeErr" hidden></div>' +
           '<div class="chips es-fills">' + DISPUTE_FILLS.map(function (t, i) { return '<button type="button" class="chip chip--line" data-act="escrow:fill-dispute" data-i="' + i + '">' + ctx.esc(t) + '</button>'; }).join('') + '</div>' +
-          '<div class="es-help">以' + rFull(role) + '身份提交；内容按纯文本保存。</div>',
+          '<div class="es-help">以' + ctx.esc(rFull(role, o)) + '的账号提交；内容按纯文本保存。</div>',
         actions: [{ label: '取消', value: 'no', tone: 'outline' }, { label: '提交争议', value: 'yes', tone: 'primary' }],
         collect: function (wrap, v) {
           if (v !== 'yes') return null;
@@ -1396,7 +1442,7 @@
     'escrow:limits-fill': function (ctx, el) {
       var s = S.snapshot; if (!s) return;
       var f = limInit(s);
-      f.perOrder = el.getAttribute('data-per'); f.daily = el.getAttribute('data-daily'); f.err = {};
+      f.perOrder = el.getAttribute('data-per'); f.daily = el.getAttribute('data-daily'); f.err = {}; f.dirty = true;
       refresh();
       ctx.toast('已填入表单，点「保存并回读」才生效', 'info');
     },
@@ -1411,14 +1457,14 @@
     },
     'escrow:reset': function (ctx) {
       ctx.confirm({
-        title: '重置担保沙盒？',
-        html: '开始新的一轮担保沙盒：清空本模块的互助单、流水与限额设置，恢复 <b>小禾 100.00 / 阿川 20.00</b>，旧计时器全部失效。<div class="es-confirm-sub">只清理 #13 担保数据，不影响其他模块。取消不会改变任何数据。</div>',
+        title: '重置担保台？',
+        html: '开始新的一轮担保台：进行中订单冻结的积分<b>原路退回各自的委托人</b>（记进真实账本），再清空担保台的互助单、流水与限额设置，旧计时器全部失效。<div class="es-confirm-sub">同学的余额不会被改回开户额；互助单、借送记录不受影响。要把全校账本恢复到开户状态，请用三机演示台的「重置演示」。取消不会改变任何数据。</div>',
         ok: '确认重置', tone: 'danger'
       }).then(function (yes) {
         if (!yes) return;
         resetEscrow().then(function (res) {
           if (res && res.ok === false) return ctx.toast(res.error.message, 'error');
-          ctx.toast('已重置为新一轮担保沙盒（第 ' + (S.snapshot ? S.snapshot.roundNo : 1) + ' 轮）', 'ok');
+          ctx.toast('已重置为新一轮担保台（第 ' + (S.snapshot ? S.snapshot.roundNo : 1) + ' 轮）', 'ok');
           if (location.hash === '#/escrow') refresh(); else ctx.go('/escrow');
         });
       });
@@ -1442,14 +1488,32 @@
     else if (k === 'es-ai-text') { ui.aiFill.text = el.value; if (ui.aiFill.err) ui.aiFill.err = ''; }
   }
 
+  /* ---------- 复核员登录：平台管理员账号（真实密码校验，登录后会话在服务端） ---------- */
+  function rvSubmit(ctx) {
+    var id = (document.getElementById('esRvId') || {}).value || '', pw = (document.getElementById('esRvPw') || {}).value || '';
+    if (!id.trim() || !pw) { ui.rvErr = '请填写管理员账号和密码'; refresh(); return; }
+    if (ui.busy.rvlogin) return;
+    ui.busy.rvlogin = true; markBusy();
+    fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify({ id: id.trim(), password: pw, admin: true }) })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: '登录服务异常' }; }); }, function () { return { ok: false, error: '连接服务端失败' }; })
+      .then(function (r) {
+        ui.busy.rvlogin = false; markBusy();
+        if (!r.ok) { ui.rvErr = r.error || '登录失败'; refresh(); return; }
+        ui.rvErr = '';
+        var pwEl = document.getElementById('esRvPw'); if (pwEl) pwEl.value = '';
+        ctx.toast('已用管理员账号登录，可以裁决争议', 'ok');
+        S.refresh();
+      });
+  }
+
   /* ---------- 重置（全局「重置演示数据」菜单也会调用） ---------- */
   function resetEscrow() {
-    ui.role = 'xiaohe'; ui.filter = 'all'; ui.draft = copy(DEFAULT_DRAFT); ui.formErr = {}; ui.createReq = uid();
+    ui.filter = 'all'; ui.draft = copy(DEFAULT_DRAFT); ui.formErr = {}; ui.createReq = uid();
     ui.review = {}; ui.lim = null; ui.busy = {}; ui.lastCheckAt = null;
     ui.aiFill = { text: '', notes: [], source: null, err: '', pending: false }; ui.brief = {};
     if (chat.ctl) try { chat.ctl.abort(); } catch (e) { /* 已结束 */ }
     chat.msgs = []; chat.busy = false; chat.ctl = null;
-    try { TT.ctx.save('escrow/ui', { role: 'xiaohe', filter: 'all' }); } catch (e) { /* 偏好丢失可接受 */ }
+    try { TT.ctx.save('escrow/ui', { filter: 'all' }); } catch (e) { /* 偏好丢失可接受 */ }
     return S.reset();
   }
   window.TTEscrowReset = function () { return resetEscrow(); };

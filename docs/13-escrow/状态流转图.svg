@@ -11,9 +11,9 @@
 
   <!-- 标题 -->
   <text x="56" y="78" font-size="32" font-weight="800" fill="#18213D">订单状态流转图 · 豚豚互助 · 担保结算台（#13）</text>
-  <text x="56" y="114" font-size="17" fill="#56607C">角色：小禾（委托人）· 阿川（跑腿人）· 人工复核员 · 系统（到期检测）　|　虚拟积分沙盒 · 无真实资金 · 单位：积分</text>
+  <text x="56" y="114" font-size="17" fill="#56607C">角色：委托人 = 下单的同学（例：小禾）· 跑腿人 = 接单的同学（例：阿川）· 人工复核员（管理员登录）· 系统（服务端到期结算）　|　虚拟积分沙盒 · 无真实资金 · 单位：积分</text>
   <rect x="1236" y="52" width="320" height="40" rx="20" fill="#E7EEFF"/>
-  <text x="1396" y="78" font-size="16" font-weight="700" fill="#2456D6" text-anchor="middle">不变量：双方可用 + 冻结 = 期初总额</text>
+  <text x="1396" y="78" font-size="16" font-weight="700" fill="#2456D6" text-anchor="middle">不变量：全校可用 + 担保台冻结 + 互助单担保 = 开户总额（真实账本）</text>
 
   <!-- 列说明 -->
   <text x="56" y="200" font-size="15" fill="#7A8A9C">主线：下单 → 接单 → 送达 → 确认 → 放款</text>
@@ -71,7 +71,7 @@
   <g>
     <rect x="40" y="260" width="150" height="90" rx="16" fill="#F2F5FC" stroke="#AEB8D2" stroke-width="2" stroke-dasharray="6 5"/>
     <text x="115" y="298" font-size="20" font-weight="800" fill="#18213D" text-anchor="middle">无订单</text>
-    <text x="115" y="324" font-size="13" fill="#56607C" text-anchor="middle">期初 小禾 100 / 阿川 20</text>
+    <text x="115" y="324" font-size="13" fill="#56607C" text-anchor="middle">开户 每位同学 100（平台真实账本）</text>
   </g>
   <g>
     <rect x="340" y="260" width="190" height="90" rx="16" fill="#E7EEFF" stroke="#2F6BF0" stroke-width="2.5"/>
@@ -118,6 +118,6 @@
     <line x1="960" y1="782" x2="1014" y2="782" stroke="#6B7C8F" stroke-width="2.6" stroke-dasharray="8 6" marker-end="url(#mK)"/>
     <text x="1026" y="787">状态推进，不动账</text>
   </g>
-  <text x="56" y="826" font-size="14.5" fill="#56607C">权限：下单、确认收到仅小禾；接单、标记送达仅阿川；争议仅当事人且仅限配送中 / 待确认；裁决仅人工复核员。业务层每次都重新检查角色、状态与时间。</text>
+  <text x="56" y="826" font-size="14.5" fill="#56607C">权限：任何同学可下单（成为委托人），确认收到仅委托人；接单仅限委托人以外的同学（成为跑腿人），标记送达仅跑腿人；争议仅当事人且仅限配送中 / 待确认；裁决仅管理员登录的人工复核员。</text>
   <text x="56" y="852" font-size="14.5" fill="#56607C">未列出的转换一律拒绝；切换角色、打开弹窗、查看流水均不动账。重置演示是新建一轮沙盒，不是反向交易；退款与放款互斥，每单最多结算一次。</text>
 </svg>

@@ -1,5 +1,9 @@
 /*
  * 豚豚互助 · 担保台 —— 纯业务核心（状态机 + 账本 + 限额 + 对账重放）
+ * v2：任何同学账号都能下单（委托人）或接别人的单（跑腿人），复核员是平台管理员（reviewer）。
+ *     服务模式下 accounts 是真实账本里每位同学的余额（每次动账前由服务端填入），
+ *     book = { expect: 全校开户总额, other: 互助单担保中 }，对账核对「可用 + 担保台冻结 + 互助单担保 = 开户总额」。
+ *     单机兜底（没有服务端）时 accounts 由页面给出，book.other = 0。
  * 浏览器（file:// 或 localhost）与 Node 测试共用同一份代码，无任何依赖。
  * 金额一律以整数“分”（0.01 积分）存储与计算。
  */
@@ -9,23 +13,26 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
   var APP_ID = 'saig13-escrow';
   var HARD_PER_ORDER = 5000; // 50.00 积分：沙盒单笔硬上限（题设默认 50）
   var DEFAULT_LIMITS = { perOrder: 5000, daily: 8000 };
-  var INITIAL = { xiaohe: 10000, achuan: 2000 };
+  var INITIAL = { xiaohe: 10000, achuan: 2000 }; // 只用于纯函数测试的默认开户；服务模式用真实账本的余额
   var TIMEOUTS = [15, 30, 60];
   var MAX_TITLE = 30;
   var MAX_REASON = 200;
   var MAX_REQUESTS = 300;
   var TZ_OFFSET_MS = 8 * 3600 * 1000; // Asia/Shanghai，无夏令时
 
+  // 平台身份；同学账号用自己的 id（委托人 = 下单的人，跑腿人 = 接单的人）
   var ROLES = {
-    xiaohe: { id: 'xiaohe', name: '小禾', title: '委托人' },
-    achuan: { id: 'achuan', name: '阿川', title: '跑腿人' },
     reviewer: { id: 'reviewer', name: '人工复核员', title: '复核员' },
     system: { id: 'system', name: '系统', title: '自动处理' }
   };
+  function isAccount(s, id) { return typeof id === 'string' && !ROLES[id] && Object.prototype.hasOwnProperty.call(s.accounts, id) && Number.isSafeInteger(s.accounts[id]); }
+  function sumAccounts(accts) { var n = 0; for (var k in accts) if (Object.prototype.hasOwnProperty.call(accts, k)) n += accts[k]; return n; }
+  /** 某位同学在这一单里的身份：client 委托人 / runner 跑腿人 / null */
+  function partyOf(order, id) { return !order ? null : order.client === id ? 'client' : order.runner && order.runner === id ? 'runner' : null; }
 
   var STATUS = {
     pending: { label: '待接单', tone: 'mint', open: true },
@@ -35,8 +42,6 @@
     released: { label: '已放款', tone: 'green', open: false },
     refunded: { label: '已退款', tone: 'blue', open: false }
   };
-
-  var ACCOUNT_LABEL = { xiaohe: '小禾 · 可用', achuan: '阿川 · 可用' };
 
   function BizError(code, message, extra) {
     this.code = code;
@@ -116,8 +121,13 @@
     return bytes.map(function (b) { return b.toString(36).padStart(2, '0'); }).join('').slice(0, 10).toUpperCase();
   }
 
+  /**
+   * opts.accounts：{ id: 分 }，服务模式传真实账本余额；不传时用 INITIAL（纯函数测试）
+   * opts.book：{ expect, other }，不传时 expect = 账户合计、other = 0
+   */
   function createSnapshot(now, opts) {
     opts = opts || {};
+    var accts = clone(opts.accounts || INITIAL);
     return {
       schemaVersion: SCHEMA_VERSION,
       app: APP_ID,
@@ -127,9 +137,11 @@
       seq: 0,
       orderSeq: 0,
       createdAt: now,
-      initial: { xiaohe: INITIAL.xiaohe, achuan: INITIAL.achuan },
-      accounts: { xiaohe: INITIAL.xiaohe, achuan: INITIAL.achuan },
+      accounts: accts,
+      // 单机（没有真实账本）：记下开户余额，对账时逐账户重放；服务模式由真实账本逐账户重放（book.replayBad）
+      book: opts.book ? bookOf(opts.book, accts) : Object.assign(bookOf(null, accts), { initial: clone(accts) }),
       limits: { perOrder: DEFAULT_LIMITS.perOrder, daily: DEFAULT_LIMITS.daily, updatedAt: now },
+      userLimits: {},
       orders: {},
       orderIds: [],
       tx: [],
@@ -141,6 +153,24 @@
 
   function clone(s) {
     return JSON.parse(JSON.stringify(s));
+  }
+  function bookOf(b, accts) {
+    b = b || {};
+    var other = Number.isSafeInteger(b.other) && b.other >= 0 ? b.other : 0;
+    var out = { expect: Number.isSafeInteger(b.expect) ? b.expect : sumAccounts(accts) + other, other: other };
+    if (b.initial) out.initial = b.initial;
+    if (Array.isArray(b.replayBad)) out.replayBad = b.replayBad.slice(0, 50);
+    return out;
+  }
+  /** 换上最新的真实余额与全校总账（不改版本号）：服务端每次动账、每次下发快照前调用 */
+  function withBook(s, accounts, book) {
+    var out = clone(s);
+    out.accounts = clone(accounts);
+    var frozen = 0;
+    for (var i = 0; i < out.orderIds.length; i++) frozen += out.orders[out.orderIds[i]].frozen;
+    out.book = bookOf(book, out.accounts);
+    if (!book || !Number.isSafeInteger(book.expect)) out.book.expect = sumAccounts(out.accounts) + frozen + out.book.other;
+    return out;
   }
 
   function nextSeq(s) {
@@ -159,14 +189,17 @@
     var amount = order.amount;
     var from, to;
     if (kind === 'freeze') {
-      from = { account: 'xiaohe', before: s.accounts.xiaohe };
+      var src = order.client;
+      if (!isAccount(s, src)) fail('NO_ACCOUNT', '委托人账户不存在');
+      from = { account: src, before: s.accounts[src] };
       to = { account: 'order:' + order.id, before: order.frozen };
-      s.accounts.xiaohe -= amount;
+      s.accounts[src] -= amount;
       order.frozen += amount;
-      from.after = s.accounts.xiaohe;
+      from.after = s.accounts[src];
       to.after = order.frozen;
     } else {
-      var dest = kind === 'release' ? 'achuan' : 'xiaohe';
+      var dest = kind === 'release' ? order.runner : order.client;
+      if (!isAccount(s, dest)) fail('NO_ACCOUNT', (kind === 'release' ? '跑腿人' : '委托人') + '账户不存在');
       from = { account: 'order:' + order.id, before: order.frozen };
       to = { account: dest, before: s.accounts[dest] };
       order.frozen -= amount;
@@ -194,15 +227,21 @@
 
   /* ---------- 限额 ---------- */
 
-  function dailyUsage(s, now) {
+  /** 某位同学的限额：自己设过就用自己的，否则用平台默认 */
+  function limitsOf(s, id) {
+    var u = id && s.userLimits && s.userLimits[id];
+    return u ? { perOrder: u.perOrder, daily: u.daily, updatedAt: u.updatedAt, own: true } : { perOrder: s.limits.perOrder, daily: s.limits.daily, updatedAt: s.limits.updatedAt, own: false };
+  }
+  /** 今日额度：按这位同学作为委托人、今天（北京时间）下的、没有退回的单累计 */
+  function dailyUsage(s, now, id) {
     var today = dayKey(now);
     var used = 0;
     for (var i = 0; i < s.orderIds.length; i++) {
       var o = s.orders[s.orderIds[i]];
-      if (o.client === 'xiaohe' && o.dayKey === today && o.status !== 'refunded') used += o.amount;
+      if ((!id || o.client === id) && o.dayKey === today && o.status !== 'refunded') used += o.amount;
     }
-    var limit = s.limits.daily;
-    return { day: today, used: used, limit: limit, remaining: Math.max(0, limit - used), over: used > limit, perOrder: s.limits.perOrder };
+    var lim = limitsOf(s, id);
+    return { day: today, used: used, limit: lim.daily, remaining: Math.max(0, lim.daily - used), over: used > lim.daily, perOrder: lim.perOrder, own: lim.own };
   }
 
   /* ---------- 到期清算 ---------- */
@@ -239,7 +278,7 @@
   }
 
   function expiredMessage(o) {
-    return '已超过接单时限（截止 ' + clock(o.deadline) + '），积分已原路退回小禾';
+    return '已超过接单时限（截止 ' + clock(o.deadline) + '），积分已原路退回委托人';
   }
 
   var handlers = {
@@ -248,21 +287,23 @@
     },
 
     create: function (s, cmd, now) {
-      if (cmd.actor !== 'xiaohe') fail('FORBIDDEN_ROLE', '只有委托人小禾可以下单，请先切换为小禾');
+      if (!isAccount(s, cmd.actor)) fail('FORBIDDEN_ROLE', '请用同学账号下单（复核员不能下单）');
+      var me = cmd.actor;
       var title = cleanText(cmd.title, '任务名称', MAX_TITLE);
       var timeoutSec = Number(cmd.timeoutSec);
       if (TIMEOUTS.indexOf(timeoutSec) < 0) fail('VALIDATION', '接单时限只能是 15、30 或 60 秒');
       var p = parseAmount(cmd.amount, '跑腿费');
       if (!p.ok) fail('VALIDATION', p.error, { field: 'amount' });
       var amount = p.value;
-      if (amount > s.limits.perOrder) fail('LIMIT_PER_ORDER', '超过单笔上限 ' + fmt(s.limits.perOrder) + ' 积分', { field: 'amount' });
-      var usage = dailyUsage(s, now);
+      var lim = limitsOf(s, me);
+      if (amount > lim.perOrder) fail('LIMIT_PER_ORDER', '超过单笔上限 ' + fmt(lim.perOrder) + ' 积分', { field: 'amount' });
+      var usage = dailyUsage(s, now, me);
       if (usage.used + amount > usage.limit) {
         fail('LIMIT_DAILY', usage.over
           ? '今日已超额度（已占用 ' + fmt(usage.used) + ' / 上限 ' + fmt(usage.limit) + '），暂停新单'
           : '超过今日剩余额度 ' + fmt(usage.remaining) + ' 积分（已占用 ' + fmt(usage.used) + ' / ' + fmt(usage.limit) + '）', { field: 'amount' });
       }
-      if (amount > s.accounts.xiaohe) fail('INSUFFICIENT', '小禾可用余额不足（可用 ' + fmt(s.accounts.xiaohe) + ' 积分）', { field: 'amount' });
+      if (amount > s.accounts[me]) fail('INSUFFICIENT', '可用余额不足（可用 ' + fmt(s.accounts[me]) + ' 积分）', { field: 'amount' });
 
       s.orderSeq += 1;
       var id = s.round + '-O' + String(s.orderSeq).padStart(3, '0');
@@ -271,8 +312,8 @@
         no: 'HT-' + String(s.orderSeq).padStart(3, '0'),
         title: title,
         amount: amount,
-        client: 'xiaohe',
-        runner: 'achuan',
+        client: me,
+        runner: null,
         status: 'pending',
         frozen: 0,
         createdAt: now,
@@ -286,48 +327,50 @@
       };
       s.orders[id] = order;
       s.orderIds.push(id);
-      addEvent(s, now, id, 'order_created', 'xiaohe', { title: title, amount: amount, timeoutSec: timeoutSec, deadline: order.deadline });
-      var tx = moveFunds(s, now, 'freeze', order, 'xiaohe', '下单冻结跑腿费');
-      addEvent(s, now, id, 'funds_frozen', 'xiaohe', { amount: amount, txId: tx.id });
+      addEvent(s, now, id, 'order_created', me, { title: title, amount: amount, timeoutSec: timeoutSec, deadline: order.deadline });
+      var tx = moveFunds(s, now, 'freeze', order, me, '下单冻结跑腿费');
+      addEvent(s, now, id, 'funds_frozen', me, { amount: amount, txId: tx.id });
       return { result: { orderId: id, txId: tx.id } };
     },
 
     accept: function (s, cmd, now, settled) {
       var o = requireOrder(s, cmd.orderId);
-      if (cmd.actor !== 'achuan') fail('FORBIDDEN_ROLE', '只有跑腿人阿川可以接单');
+      if (!isAccount(s, cmd.actor)) fail('FORBIDDEN_ROLE', '请用同学账号接单');
+      if (cmd.actor === o.client) fail('FORBIDDEN_ROLE', '不能接自己发的单');
       if (settled.indexOf(o.id) >= 0 || (o.status === 'refunded' && o.resolution && o.resolution.by === 'system')) fail('EXPIRED', expiredMessage(o));
       if (o.status !== 'pending') fail('BAD_STATE', '当前状态为「' + STATUS[o.status].label + '」，不能接单');
       if (now >= o.deadline) fail('EXPIRED', expiredMessage(o));
       o.status = 'delivering';
+      o.runner = cmd.actor;
       o.acceptedAt = now;
-      addEvent(s, now, o.id, 'accepted', 'achuan', { secondsLeft: Math.ceil((o.deadline - now) / 1000) });
+      addEvent(s, now, o.id, 'accepted', cmd.actor, { secondsLeft: Math.ceil((o.deadline - now) / 1000) });
       return { result: { orderId: o.id } };
     },
 
     deliver: function (s, cmd, now) {
       var o = requireOrder(s, cmd.orderId);
-      if (cmd.actor !== 'achuan') fail('FORBIDDEN_ROLE', '只有跑腿人阿川可以标记送达');
       if (o.status !== 'delivering') fail('BAD_STATE', '当前状态为「' + STATUS[o.status].label + '」，不能标记送达');
+      if (cmd.actor !== o.runner) fail('FORBIDDEN_ROLE', '只有接这单的跑腿人可以标记送达');
       o.status = 'confirming';
       o.deliveredAt = now;
-      addEvent(s, now, o.id, 'delivered', 'achuan', {});
+      addEvent(s, now, o.id, 'delivered', o.runner, {});
       return { result: { orderId: o.id } };
     },
 
     confirm: function (s, cmd, now) {
       var o = requireOrder(s, cmd.orderId);
-      if (cmd.actor !== 'xiaohe') fail('FORBIDDEN_ROLE', '只有委托人小禾可以确认收到');
+      if (cmd.actor !== o.client) fail('FORBIDDEN_ROLE', '只有下单的委托人可以确认收到');
       if (o.status !== 'confirming') fail('BAD_STATE', '当前状态为「' + STATUS[o.status].label + '」，不能确认收到');
-      var tx = moveFunds(s, now, 'release', o, 'xiaohe', '委托人确认收到，放款给跑腿人');
+      var tx = moveFunds(s, now, 'release', o, o.client, '委托人确认收到，放款给跑腿人');
       o.status = 'released';
-      o.resolution = { kind: 'release', by: 'xiaohe', reason: '委托人确认收到', at: now, txId: tx.id };
-      addEvent(s, now, o.id, 'confirmed_release', 'xiaohe', { amount: o.amount, txId: tx.id });
+      o.resolution = { kind: 'release', by: o.client, reason: '委托人确认收到', at: now, txId: tx.id };
+      addEvent(s, now, o.id, 'confirmed_release', o.client, { amount: o.amount, txId: tx.id });
       return { result: { orderId: o.id, txId: tx.id } };
     },
 
     dispute: function (s, cmd, now) {
       var o = requireOrder(s, cmd.orderId);
-      if (cmd.actor !== 'xiaohe' && cmd.actor !== 'achuan') fail('FORBIDDEN_ROLE', '只有订单当事人可以发起争议');
+      if (!partyOf(o, cmd.actor)) fail('FORBIDDEN_ROLE', '只有这单的委托人或跑腿人可以发起争议');
       if (o.status !== 'delivering' && o.status !== 'confirming') fail('BAD_STATE', '当前状态为「' + STATUS[o.status].label + '」，不能发起争议');
       var reason = cleanText(cmd.reason, '争议原因', MAX_REASON);
       var fromStatus = o.status;
@@ -350,16 +393,20 @@
       return { result: { orderId: o.id, txId: tx.id } };
     },
 
+    // 同学设自己的限额；复核员（平台）设默认限额
     setLimits: function (s, cmd, now) {
-      if (!ROLES[cmd.actor] || cmd.actor === 'system') fail('FORBIDDEN_ROLE', '未知身份');
+      if (cmd.actor !== 'reviewer' && !isAccount(s, cmd.actor)) fail('FORBIDDEN_ROLE', '未知身份');
       var per = parseAmount(cmd.perOrder, '单笔上限');
       if (!per.ok) fail('VALIDATION', per.error, { field: 'perOrder' });
       if (per.value > HARD_PER_ORDER) fail('VALIDATION', '单笔上限不能超过 50.00 积分（沙盒硬上限，只能往下调）', { field: 'perOrder' });
       var daily = parseAmount(cmd.daily, '每日上限');
       if (!daily.ok) fail('VALIDATION', daily.error, { field: 'daily' });
-      var before = { perOrder: s.limits.perOrder, daily: s.limits.daily };
-      s.limits = { perOrder: per.value, daily: daily.value, updatedAt: now };
-      addEvent(s, now, null, 'limits_updated', cmd.actor, { before: before, after: { perOrder: per.value, daily: daily.value } });
+      var mine = cmd.actor !== 'reviewer';
+      var cur = mine ? limitsOf(s, cmd.actor) : s.limits;
+      var before = { perOrder: cur.perOrder, daily: cur.daily };
+      if (mine) s.userLimits[cmd.actor] = { perOrder: per.value, daily: daily.value, updatedAt: now };
+      else s.limits = { perOrder: per.value, daily: daily.value, updatedAt: now };
+      addEvent(s, now, null, 'limits_updated', cmd.actor, { scope: mine ? 'self' : 'default', before: before, after: { perOrder: per.value, daily: daily.value } });
       return { result: { perOrder: per.value, daily: daily.value } };
     }
   };
@@ -417,14 +464,20 @@
 
   var LIVE = { pending: 1, delivering: 1, confirming: 1, disputed: 1 };
 
+  /*
+   * 对账：同学余额还会被互助单、同学间借送改动，所以不从期初重放余额，改为
+   *   ① 每条流水：交易号唯一、序号递增、金额 = 订单金额、路线 = 委托人 → 本单 → 跑腿人 / 委托人、变动前后自洽；
+   *   ② 每张单：恰好冻结一次、结算至多一次且与状态对应、冻结额与流水重放一致；
+   *   ③ 全校总账：所有同学可用 + 担保台冻结 + 互助单担保 = 开户总额（book.expect）；任何账户不得为负。
+   */
   function reconcile(s) {
     var issues = [];
     function issue(orderId, field, expected, actual, message) {
       issues.push({ orderId: orderId, field: field, expected: expected, actual: actual, message: message });
     }
-    var bal = { xiaohe: s.initial.xiaohe, achuan: s.initial.achuan };
     var frozen = {};
     var perOrder = {};
+    var moved = {}; // 单机重放：每个账户因担保台流水的净变动
     var seenTx = {};
     var lastSeq = 0;
     var i;
@@ -448,11 +501,11 @@
       if (t.amount !== o.amount) issue(o.id, 'tx.amount', fmt(o.amount), fmt(t.amount), '流水金额与订单金额不符：' + label);
       var orderAcct = 'order:' + o.id;
       var expectFrom, expectTo;
-      if (t.kind === 'freeze') { expectFrom = 'xiaohe'; expectTo = orderAcct; }
-      else if (t.kind === 'release') { expectFrom = orderAcct; expectTo = 'achuan'; }
-      else if (t.kind === 'refund') { expectFrom = orderAcct; expectTo = 'xiaohe'; }
+      if (t.kind === 'freeze') { expectFrom = o.client; expectTo = orderAcct; }
+      else if (t.kind === 'release') { expectFrom = orderAcct; expectTo = o.runner; }
+      else if (t.kind === 'refund') { expectFrom = orderAcct; expectTo = o.client; }
       else { issue(o.id, 'tx.kind', 'freeze/release/refund', String(t.kind), '未知流水类型：' + label); continue; }
-      if (!t.from || !t.to || t.from.account !== expectFrom || t.to.account !== expectTo) {
+      if (!expectTo || !t.from || !t.to || t.from.account !== expectFrom || t.to.account !== expectTo) {
         issue(o.id, 'tx.route', expectFrom + ' → ' + expectTo, (t.from && t.from.account) + ' → ' + (t.to && t.to.account), '资金来源或去向不符：' + label);
         continue;
       }
@@ -467,23 +520,35 @@
         if (po.freeze < 1) issue(o.id, 'settle.order', '先冻结后结算', '未冻结先结算', '结算前没有冻结');
         if (po.settle > 1) issue(o.id, 'settle.count', '≤ 1', String(po.settle), '同一订单重复结算（退款与放款互斥）');
       }
-      var fromBefore = expectFrom === orderAcct ? frozen[o.id] : bal[expectFrom];
-      var toBefore = expectTo === orderAcct ? frozen[o.id] : bal[expectTo];
-      if (t.from.before !== fromBefore) issue(o.id, 'tx.from.before', fmt(fromBefore), fmt(t.from.before), '变动前余额与重放不连续：' + label);
-      if (t.to.before !== toBefore) issue(o.id, 'tx.to.before', fmt(toBefore), fmt(t.to.before), '变动前余额与重放不连续：' + label);
-      var fromAfter = fromBefore - t.amount;
-      var toAfter = toBefore + t.amount;
-      if (t.from.after !== fromAfter) issue(o.id, 'tx.from.after', fmt(fromAfter), fmt(t.from.after), '变动后余额与重放不符：' + label);
-      if (t.to.after !== toAfter) issue(o.id, 'tx.to.after', fmt(toAfter), fmt(t.to.after), '变动后余额与重放不符：' + label);
-      if (fromAfter < 0) issue(o.id, 'balance', '≥ 0', fmt(fromAfter), '重放出现负余额：' + label);
-      if (expectFrom === orderAcct) frozen[o.id] = fromAfter; else bal[expectFrom] = fromAfter;
-      if (expectTo === orderAcct) frozen[o.id] = toAfter; else bal[expectTo] = toAfter;
+      // 本单冻结账户按流水连续重放；同学账户只校验这一笔前后自洽（两笔之间可能有互助单、借送动过余额）
+      var side = expectFrom === orderAcct ? t.from : t.to;
+      if (side.before !== frozen[o.id]) issue(o.id, 'tx.order.before', fmt(frozen[o.id]), fmt(side.before), '本单冻结额与重放不连续：' + label);
+      if (t.from.after !== t.from.before - t.amount) issue(o.id, 'tx.from.after', fmt(t.from.before - t.amount), fmt(t.from.after), '转出方变动前后不自洽：' + label);
+      if (t.to.after !== t.to.before + t.amount) issue(o.id, 'tx.to.after', fmt(t.to.before + t.amount), fmt(t.to.after), '转入方变动前后不自洽：' + label);
+      if (t.from.after < 0) issue(o.id, 'balance', '≥ 0', fmt(t.from.after), '出现负余额：' + label);
+      frozen[o.id] = expectFrom === orderAcct ? t.from.after : t.to.after;
+      var acct = expectFrom === orderAcct ? expectTo : expectFrom;
+      moved[acct] = (moved[acct] || 0) + (expectFrom === orderAcct ? t.amount : -t.amount);
     }
 
-    ['xiaohe', 'achuan'].forEach(function (k) {
-      if (s.accounts[k] !== bal[k]) issue(null, 'accounts.' + k, fmt(bal[k]), fmt(s.accounts[k]), ROLES[k].name + '可用余额与流水重放不符');
-      if (s.accounts[k] < 0) issue(null, 'accounts.' + k, '≥ 0', fmt(s.accounts[k]), ROLES[k].name + '可用余额为负');
+    var available = 0;
+    Object.keys(s.accounts).forEach(function (k) {
+      var v = s.accounts[k];
+      if (!Number.isSafeInteger(v)) { issue(null, 'accounts.' + k, '整数（分）', String(v), k + ' 余额不是整数'); return; }
+      if (v < 0) issue(null, 'accounts.' + k, '≥ 0', fmt(v), k + ' 可用余额为负');
+      available += v;
     });
+
+    var bk = s.book || {};
+    if (bk.initial) { // 单机：余额只会被担保台改动，逐账户从开户额重放
+      Object.keys(s.accounts).forEach(function (k) {
+        var want = (bk.initial[k] || 0) + (moved[k] || 0);
+        if (s.accounts[k] !== want) issue(null, 'accounts.' + k, fmt(want), fmt(s.accounts[k]), k + ' 可用余额与流水重放不符');
+      });
+    }
+    if (bk.replayBad && bk.replayBad.length) { // 服务模式：真实账本逐账户重放（开户 + 转入 − 转出）
+      bk.replayBad.forEach(function (k) { issue(null, 'accounts.' + k, '开户 + 流水', fmt(s.accounts[k]), k + ' 余额与真实账本流水重放不符'); });
+    }
 
     var rows = [];
     var frozenSum = 0;
@@ -504,19 +569,17 @@
       } else {
         issue(od.id, 'order.status', '合法状态', String(od.status), od.no + ' 状态未知');
       }
-      rows.push({ id: od.id, no: od.no, title: od.title, amount: od.amount, status: od.status, frozen: od.frozen, replayFrozen: replayFrozen });
+      rows.push({ id: od.id, no: od.no, title: od.title, amount: od.amount, status: od.status, frozen: od.frozen, replayFrozen: replayFrozen, client: od.client, runner: od.runner });
     }
 
-    var initialTotal = s.initial.xiaohe + s.initial.achuan;
-    var availableSum = s.accounts.xiaohe + s.accounts.achuan;
-    var diff = initialTotal - (availableSum + frozenSum);
-    if (diff !== 0) issue(null, 'total', fmt(initialTotal), fmt(availableSum + frozenSum), '双方可用 + 在途冻结 ≠ 期初总额（差额 ' + fmt(diff) + '）');
+    var book = s.book || { expect: available + frozenSum, other: 0 };
+    var diff = book.expect - (available + frozenSum + book.other);
+    if (diff !== 0) issue(null, 'total', fmt(book.expect), fmt(available + frozenSum + book.other), '全校可用 + 担保台冻结 + 互助单担保 ≠ 开户总额（差额 ' + fmt(diff) + '）');
 
     return {
       ok: issues.length === 0,
       issues: issues,
-      totals: { initial: initialTotal, available: availableSum, frozen: frozenSum, diff: diff, xiaohe: s.accounts.xiaohe, achuan: s.accounts.achuan },
-      replay: { xiaohe: bal.xiaohe, achuan: bal.achuan },
+      totals: { expect: book.expect, available: available, frozen: frozenSum, other: book.other, diff: diff, accounts: Object.keys(s.accounts).length },
       rows: rows,
       txCount: s.tx.length,
       eventCount: s.events.length
@@ -530,7 +593,7 @@
       if (!s || typeof s !== 'object') return { ok: false, error: '快照不是对象' };
       if (s.app !== APP_ID) return { ok: false, error: '不是本作品的数据' };
       if (s.schemaVersion !== SCHEMA_VERSION) return { ok: false, error: '数据版本不兼容（' + s.schemaVersion + '）' };
-      var need = ['round', 'version', 'seq', 'orderSeq', 'initial', 'accounts', 'limits', 'orders', 'orderIds', 'tx', 'events', 'requests', 'requestOrder'];
+      var need = ['round', 'version', 'seq', 'orderSeq', 'accounts', 'book', 'limits', 'userLimits', 'orders', 'orderIds', 'tx', 'events', 'requests', 'requestOrder'];
       for (var i = 0; i < need.length; i++) if (s[need[i]] === undefined) return { ok: false, error: '缺少字段 ' + need[i] };
       if (!Array.isArray(s.orderIds) || !Array.isArray(s.tx) || !Array.isArray(s.events)) return { ok: false, error: '数组字段损坏' };
       if (!Number.isSafeInteger(s.limits.perOrder) || s.limits.perOrder <= 0 || s.limits.perOrder > HARD_PER_ORDER) return { ok: false, error: '单笔上限损坏' };
@@ -564,32 +627,34 @@
     return s.tx.filter(function (t) { return t.orderId === orderId; }).sort(function (a, b) { return a.seq - b.seq; });
   }
 
-  // 当前角色在该订单上的主动作与等待提示（UI 只做提示，真正的权限在 apply 里再查一次）
-  function nextStep(order, role, now) {
+  // 当前身份（同学 id 或 reviewer）在该订单上的主动作与等待提示（UI 只做提示，真正的权限在 apply 里再查一次）
+  // wait.who：轮到谁（同学 id / reviewer / null = 任何其他同学）
+  function nextStep(order, me, now, nameOf) {
     if (!order) return null;
+    var nm = function (id) { return id ? (nameOf ? nameOf(id) : id) : '其他同学'; };
     var st = order.status;
     if (st === 'pending') {
       if (now >= order.deadline) return { kind: 'wait', text: '已到期，系统正在原路退回' };
-      if (role === 'achuan') return { kind: 'act', action: 'accept', label: '立即接单' };
-      return { kind: 'wait', text: '等待跑腿人阿川接单', switchTo: 'achuan' };
+      if (me !== 'reviewer' && me && me !== order.client) return { kind: 'act', action: 'accept', label: '立即接单' };
+      return { kind: 'wait', text: me === order.client ? '已发布，等待其他同学接单' : '等待同学接单', who: null };
     }
     if (st === 'delivering') {
-      if (role === 'achuan') return { kind: 'act', action: 'deliver', label: '标记已送达' };
-      return { kind: 'wait', text: '阿川配送中，等待阿川标记送达', switchTo: 'achuan' };
+      if (me === order.runner) return { kind: 'act', action: 'deliver', label: '标记已送达' };
+      return { kind: 'wait', text: nm(order.runner) + '配送中，等待' + nm(order.runner) + '标记送达', who: order.runner };
     }
     if (st === 'confirming') {
-      if (role === 'xiaohe') return { kind: 'act', action: 'confirm', label: '确认收到并放款' };
-      return { kind: 'wait', text: '已送达，等待小禾确认收到', switchTo: 'xiaohe' };
+      if (me === order.client) return { kind: 'act', action: 'confirm', label: '确认收到并放款' };
+      return { kind: 'wait', text: '已送达，等待' + nm(order.client) + '确认收到', who: order.client };
     }
     if (st === 'disputed') {
-      if (role === 'reviewer') return { kind: 'act', action: 'resolve', label: '人工裁决' };
-      return { kind: 'wait', text: '争议处理中，积分继续冻结，等待人工复核员裁决', switchTo: 'reviewer' };
+      if (me === 'reviewer') return { kind: 'act', action: 'resolve', label: '人工裁决' };
+      return { kind: 'wait', text: '争议处理中，积分继续冻结，等待人工复核员裁决', who: 'reviewer' };
     }
     return { kind: 'done' };
   }
 
-  function canDispute(order, role) {
-    return !!order && (order.status === 'delivering' || order.status === 'confirming') && (role === 'xiaohe' || role === 'achuan');
+  function canDispute(order, me) {
+    return !!order && (order.status === 'delivering' || order.status === 'confirming') && !!partyOf(order, me);
   }
 
   return {
@@ -603,7 +668,6 @@
     MAX_REASON: MAX_REASON,
     ROLES: ROLES,
     STATUS: STATUS,
-    ACCOUNT_LABEL: ACCOUNT_LABEL,
     parseAmount: parseAmount,
     fmt: fmt,
     dayKey: dayKey,
@@ -611,6 +675,10 @@
     stamp: stamp,
     secondsLeft: secondsLeft,
     createSnapshot: createSnapshot,
+    withBook: withBook,
+    limitsOf: limitsOf,
+    partyOf: partyOf,
+    isAccount: isAccount,
     apply: apply,
     reconcile: reconcile,
     validateSnapshot: validateSnapshot,

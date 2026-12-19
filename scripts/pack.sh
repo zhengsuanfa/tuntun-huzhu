@@ -22,7 +22,7 @@ TASKS = {
           '15+ 条套话测试零泄露记录：docs/12-privacy/套话测试记录.md',
           '5 分钟现场演示脚本：docs/12-privacy/现场演示.md', '5 张截图：screenshots/12/']),
   '13': ('互助单担保结算（沙盒）', 'docs/13-escrow', '#/escrow',
-         ['可运行 demo：#/escrow（冻结/放款/超时退回/争议转人工、逐单账本、限额配置）',
+         ['可运行 demo：demo.html?phones=xiaohe,achuan,reviewer&page=/escrow 三机同屏，真实账号 + 平台真实账本（冻结/放款/超时退回/争议转管理员复核、逐单账本、限额配置）',
           '状态流转图：docs/13-escrow/状态流转图.svg', '5 分钟现场演示脚本：docs/13-escrow/现场演示.md',
           '5 张截图：screenshots/13/']),
   '14': ('互评与信用规则', 'docs/14-credit', '#/credit',

@@ -117,7 +117,7 @@ test('A/B/C 连续演示主线（含 C2 副本放款）', () => {
   // 全部 tx 成对、对账通过
   const rep = E.reconcile(s);
   assert.equal(rep.ok, true);
-  assert.equal(E.fmt(rep.totals.initial), '120.00');
+  assert.equal(E.fmt(rep.totals.expect), '120.00');
   assert.equal(rep.totals.diff, 0);
   assert.equal(rep.txCount, 6);
 });
@@ -156,15 +156,18 @@ test('限额：单笔 50.00 成功、50.01 失败；40/60 日限额与超时释�
 
   s = E.createSnapshot(T0);
   // 限额设置失败不写入
-  const before = JSON.stringify(s.limits);
+  const before = JSON.stringify([s.limits, s.userLimits]);
   bad(s, { type: 'setLimits', actor: 'xiaohe', perOrder: '50.01', daily: '80.00' }, T0, 'VALIDATION');
   bad(s, { type: 'setLimits', actor: 'xiaohe', perOrder: '40', daily: '0' }, T0, 'VALIDATION');
   bad(s, { type: 'setLimits', actor: 'xiaohe', perOrder: '', daily: '60' }, T0, 'VALIDATION');
-  assert.equal(JSON.stringify(s.limits), before);
+  assert.equal(JSON.stringify([s.limits, s.userLimits]), before);
 
+  // 同学改的是自己的限额，平台默认不变
   s = ok(s, { type: 'setLimits', actor: 'xiaohe', perOrder: '40', daily: '60' }, T0);
-  assert.equal(s.limits.perOrder, 4000);
-  assert.equal(s.limits.daily, 6000);
+  assert.equal(E.limitsOf(s, 'xiaohe').perOrder, 4000);
+  assert.equal(E.limitsOf(s, 'xiaohe').daily, 6000);
+  assert.equal(s.limits.perOrder, 5000, '平台默认不受某位同学影响');
+  assert.equal(E.limitsOf(s, 'achuan').perOrder, 5000);
   bad(s, create('超单笔', '40.01'), T0, 'LIMIT_PER_ORDER');
   s = ok(s, create('三十五', '35.00', 60), T0);
   const o35 = lastOrder(s);
@@ -178,7 +181,7 @@ test('限额：单笔 50.00 成功、50.01 失败；40/60 日限额与超时释�
   s = run(s, { type: 'tick' }, T0 + 17000).snapshot;
   assert.equal(s.orders[o25].status, 'refunded');
   assert.equal(s.orders[o35].status, 'delivering');
-  const u = E.dailyUsage(s, T0 + 17000);
+  const u = E.dailyUsage(s, T0 + 17000, 'xiaohe');
   assert.equal(E.fmt(u.used), '35.00');
   assert.equal(E.fmt(u.remaining), '25.00');
   assert.deepEqual(bal(s), ['65.00', '20.00', '35.00']);
@@ -231,11 +234,13 @@ test('非法输入与越权', () => {
   for (const a of ['', '0', '-1', '0.001', 'abc', '1e3', ' 5']) bad(s, create('x', a), T0, 'VALIDATION');
   bad(s, create('  ', '1.00'), T0, 'VALIDATION');
   bad(s, { ...create('x', '1.00'), timeoutSec: 20 }, T0, 'VALIDATION');
-  bad(s, create('借身份下单', '1.00', 15, 'achuan'), T0, 'FORBIDDEN_ROLE');
-  bad(s, create('借身份下单', '1.00', 15, 'reviewer'), T0, 'FORBIDDEN_ROLE');
+  bad(s, create('不存在的账户', '1.00', 15, 'ghost'), T0, 'FORBIDDEN_ROLE');
+  bad(s, create('复核员不能下单', '1.00', 15, 'reviewer'), T0, 'FORBIDDEN_ROLE');
+  bad(s, create('系统不能下单', '1.00', 15, 'system'), T0, 'FORBIDDEN_ROLE');
   s = ok(s, create('正常', '10.00', 30), T0);
   const id = lastOrder(s);
-  bad(s, { type: 'accept', actor: 'xiaohe', orderId: id }, T0 + 1000, 'FORBIDDEN_ROLE');
+  bad(s, { type: 'accept', actor: 'xiaohe', orderId: id }, T0 + 1000, 'FORBIDDEN_ROLE'); // 不能接自己发的单
+  bad(s, { type: 'accept', actor: 'reviewer', orderId: id }, T0 + 1000, 'FORBIDDEN_ROLE');
   bad(s, { type: 'deliver', actor: 'achuan', orderId: id }, T0 + 1000, 'BAD_STATE');
   bad(s, { type: 'dispute', actor: 'xiaohe', orderId: id, reason: '待接单不能争议' }, T0 + 1000, 'BAD_STATE');
   s = ok(s, { type: 'accept', actor: 'achuan', orderId: id }, T0 + 1000);
@@ -341,8 +346,50 @@ test('切换角色、查看流水等只读操作不动账；tick 无到期时不
 test('nextStep 给出正确的等待与切换提示', () => {
   let s = E.createSnapshot(T0);
   s = ok(s, create('提示', '4.00', 15), T0);
-  const o = s.orders[lastOrder(s)];
-  assert.equal(E.nextStep(o, 'xiaohe', T0).switchTo, 'achuan');
+  const id = lastOrder(s);
+  let o = s.orders[id];
+  assert.equal(E.nextStep(o, 'xiaohe', T0).kind, 'wait', '委托人等别人接单');
   assert.equal(E.nextStep(o, 'achuan', T0).action, 'accept');
+  assert.equal(E.nextStep(o, 'reviewer', T0).kind, 'wait', '复核员不接单');
   assert.equal(E.nextStep(o, 'achuan', T0 + 15000).kind, 'wait');
+  s = ok(s, { type: 'accept', actor: 'achuan', orderId: id }, T0 + 1000);
+  o = s.orders[id];
+  assert.equal(E.nextStep(o, 'xiaohe', T0 + 1000).who, 'achuan');
+  assert.equal(E.nextStep(o, 'achuan', T0 + 1000).action, 'deliver');
+});
+
+test('任何同学都能下单、接别人的单：钱按订单上的委托人 / 跑腿人走（真实账本余额）', () => {
+  // 服务模式：余额来自真实账本（4 人开户共 400.00；可用 366.00，另有互助单担保 34.00 在担保台之外）
+  const accounts = { xiaohe: 5600, lin: 11000, chen: 10000, achuan: 10000 };
+  let s = E.createSnapshot(T0, { accounts, book: { expect: 40000, other: 3400 } });
+  assert.equal(E.reconcile(s).ok, true);
+  s = ok(s, create('帮我取快递', '8.00', 30, 'lin'), T0);
+  const id = lastOrder(s);
+  assert.equal(s.orders[id].client, 'lin');
+  assert.equal(s.orders[id].runner, null);
+  assert.equal(s.accounts.lin, 10200);
+  bad(s, { type: 'accept', actor: 'lin', orderId: id }, T0 + 500, 'FORBIDDEN_ROLE');
+  s = ok(s, { type: 'accept', actor: 'chen', orderId: id }, T0 + 1000);
+  assert.equal(s.orders[id].runner, 'chen');
+  bad(s, { type: 'deliver', actor: 'xiaohe', orderId: id }, T0 + 2000, 'FORBIDDEN_ROLE');
+  bad(s, { type: 'dispute', actor: 'xiaohe', orderId: id, reason: '旁观者不能争议' }, T0 + 2000, 'FORBIDDEN_ROLE');
+  s = ok(s, { type: 'deliver', actor: 'chen', orderId: id }, T0 + 3000);
+  bad(s, { type: 'confirm', actor: 'chen', orderId: id }, T0 + 4000, 'FORBIDDEN_ROLE');
+  s = ok(s, { type: 'confirm', actor: 'lin', orderId: id }, T0 + 5000);
+  assert.equal(s.accounts.lin, 10200);
+  assert.equal(s.accounts.chen, 10800);
+  const tx = E.orderTx(s, id);
+  assert.deepEqual(tx.map((t) => [t.kind, t.from.account, t.to.account]), [['freeze', 'lin', 'order:' + id], ['release', 'order:' + id, 'chen']]);
+  assert.equal(E.reconcile(s).ok, true);
+  // 账外（互助单、借送）改了余额：换上新余额后照样对平；总额对不上就报警
+  const later = E.withBook(s, Object.assign({}, s.accounts, { xiaohe: 5000, achuan: 10600 }), { expect: 40000, other: 3400 });
+  assert.equal(E.reconcile(later).ok, true);
+  const leak = E.withBook(s, Object.assign({}, s.accounts, { xiaohe: 5000 }), { expect: 40000, other: 3400 });
+  assert.equal(E.reconcile(leak).ok, false);
+  // 真实账本逐账户重放不一致（两人一增一减）也要报警
+  const swapped = E.withBook(s, s.accounts, { expect: 40000, other: 3400, replayBad: ['xiaohe', 'achuan'] });
+  assert.ok(E.reconcile(swapped).issues.some((i) => i.field === 'accounts.xiaohe'));
+  // 各自的每日额度
+  assert.equal(E.dailyUsage(s, T0 + 5000, 'lin').used, 800);
+  assert.equal(E.dailyUsage(s, T0 + 5000, 'chen').used, 0);
 });

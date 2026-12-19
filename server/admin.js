@@ -203,7 +203,9 @@ function createAdminRoutes({ db, auth, bus, escrow, audit, ai = {}, client = nul
     'GET /api/admin/escrow': () => {
       const s = escrow.snapshot;
       return Object.assign(escrow.summary(), {
-        list: E.listOrders(s).slice().reverse().map((o) => ({ id: o.id, no: o.no, title: o.title, amount: o.amount, status: o.status, statusLabel: (E.STATUS[o.status] || {}).label || o.status, createdAt: o.createdAt, deadline: o.deadline, dispute: o.dispute, resolution: o.resolution })),
+        list: E.listOrders(s).slice().reverse().map((o) => ({ id: o.id, no: o.no, title: o.title, amount: o.amount, status: o.status, statusLabel: (E.STATUS[o.status] || {}).label || o.status, createdAt: o.createdAt, deadline: o.deadline, dispute: o.dispute, resolution: o.resolution,
+          client: o.client, clientName: nm(o.client), runner: o.runner, runnerName: o.runner ? nm(o.runner) : null })),
+        names: Object.fromEntries(W.CLASSMATES.map((c) => [c.id, c.name])),
         events: s.events.slice(-40).reverse()
       });
     },
@@ -279,11 +281,11 @@ function createAdminRoutes({ db, auth, bus, escrow, audit, ai = {}, client = nul
       if (body.confirm !== 'RESET') return { status: 400, error: '请在 confirm 里填 RESET 确认' };
       const scope = ['a2a', 'escrow', 'all'].includes(body.scope) ? body.scope : null;
       if (!scope) return { status: 400, error: 'scope 只能是 a2a / escrow / all' };
+      // 担保台和互助单同一本账：重置账本（a2a / all）会连带担保台开新一轮；只重置担保台时，进行中的冻结原路退回委托人
       if (scope !== 'escrow') {
         bus.reset();
         db.all("SELECT id FROM users WHERE status = 'banned'").forEach((u) => bus.setBanned(u.id, true));
-      }
-      if (scope !== 'a2a') escrow.reset();
+      } else escrow.reset();
       audit(req, admin.id, 'data_reset', scope);
       return { scope };
     },

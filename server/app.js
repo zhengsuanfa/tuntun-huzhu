@@ -26,7 +26,6 @@ function createAudit(db, now = Date.now) {
 
 function createAppRoutes({ db, auth, bus, escrow, audit, log = () => {} }) {
   const demo = auth.demo;
-  const ESCROW_ROLES = ['xiaohe', 'achuan', 'reviewer'];
 
   function me(req) {
     const u = auth.identify(req);
@@ -34,17 +33,29 @@ function createAppRoutes({ db, auth, bus, escrow, audit, log = () => {} }) {
     return { ok: true, demo, user: u ? auth.pub(u) : null, profile: p ? W.publicProfile(p) : null };
   }
 
-  /** 担保台上的身份：登录了就按账号（小禾/阿川/管理员=复核员）；演示模式未登录时用页面上的模拟身份 */
+  /**
+   * 担保台上的身份（和互助单同一套账号）：
+   *   - 页面带 as=同学 id：能以这位同学操作才行（本人登录；演示模式下的虚构演示同学，三机演示台每部手机一个账号）
+   *   - as=reviewer：人工复核员，必须是已登录的平台管理员（真实账号，演示模式也一样）
+   *   - 不带 as：登录的同学就是自己，管理员就是复核员
+   */
   function escrowActor(req, claimed) {
     const u = auth.identify(req);
-    if (u && u.role === 'admin') return { ok: true, actor: 'reviewer', fixed: true };
-    if (u && (u.id === 'xiaohe' || u.id === 'achuan')) {
-      if (demo && ESCROW_ROLES.includes(claimed)) return { ok: true, actor: claimed, fixed: false };
-      return { ok: true, actor: u.id, fixed: true };
+    claimed = typeof claimed === 'string' ? claimed : '';
+    if (claimed === 'reviewer') {
+      if (u && u.role === 'admin') return { ok: true, actor: 'reviewer', fixed: true };
+      return { ok: false, status: u ? 403 : 401, needAdmin: true, error: '人工复核员要用平台管理员账号登录' };
     }
-    if (demo && (!u || u.kind === 'seed')) return { ok: true, actor: ESCROW_ROLES.includes(claimed) ? claimed : 'xiaohe', fixed: false };
+    if (claimed && claimed !== 'system' && W.get(claimed)) {
+      const c = auth.canActAs(req, claimed);
+      if (!c.ok) return { ok: false, status: c.status, error: c.error };
+      if (bus.core.isBanned(claimed)) return { ok: false, status: 403, error: '账号已被平台停用，担保台只能查看' };
+      return { ok: true, actor: claimed, fixed: true };
+    }
+    if (u && u.role === 'admin') return { ok: true, actor: 'reviewer', fixed: true };
+    if (u && W.get(u.id)) return escrowActor(req, u.id);
     if (!u) return { ok: false, status: 401, error: '请先登录' };
-    return { ok: false, status: 403, error: '担保结算台是 #13 沙盒演示，只对演示账号小禾、阿川和平台复核员开放，你可以查看，不能动账' };
+    return { ok: false, status: 403, error: '这个账号不能在担保台操作' };
   }
 
   return async function handle(req, res, p) {
@@ -92,7 +103,7 @@ function createAppRoutes({ db, auth, bus, escrow, audit, log = () => {} }) {
     /* ---------- #13 担保台 ---------- */
     if (p === '/api/escrow/state' && req.method === 'GET') {
       const a = escrowActor(req, new URL(req.url, 'http://x').searchParams.get('as'));
-      send(200, { ok: true, demo, snapshot: escrow.snapshot, actor: a.ok ? a.actor : null, fixedActor: !!(a.ok && a.fixed), canAct: a.ok, error: a.ok ? null : a.error });
+      send(200, { ok: true, demo, snapshot: escrow.view(), actor: a.ok ? a.actor : null, fixedActor: !!(a.ok && a.fixed), canAct: a.ok, needAdmin: !!a.needAdmin, error: a.ok ? null : a.error });
       return true;
     }
     if (p === '/api/escrow/transact' && req.method === 'POST') {
@@ -102,7 +113,7 @@ function createAppRoutes({ db, auth, bus, escrow, audit, log = () => {} }) {
       if (!a.ok) { send(a.status, { ok: false, error: { code: 'FORBIDDEN_ROLE', message: a.error } }); return true; }
       cmd.actor = a.actor;
       const r = escrow.transact(cmd);
-      if (r.ok && r.changed && ['resolve', 'setLimits'].includes(cmd.type)) {
+      if (r.ok && r.changed && cmd.type !== 'tick') {
         const u = auth.identify(req);
         audit(req, u ? u.id : 'demo:' + a.actor, 'escrow_' + cmd.type, cmd.orderId || null, { decision: cmd.decision, reason: cmd.reason, perOrder: cmd.perOrder, daily: cmd.daily });
       }

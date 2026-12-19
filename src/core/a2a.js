@@ -117,10 +117,15 @@
       v: 1, seed: String(opts.seed || 'tuntun'), rev: 0, seq: 0, tseq: 0, aseq: 0, lseq: 0,
       threads: {}, order: [], asks: {}, queue: [], bal: bal, escrow: 0, ledger: [],
       rules: {}, policy: {}, persona: {}, live: [], banned: {},
-      reqs: {}, rorder: [], rseq: 0 // 同学之间的请求（借 / 送积分、约见面、问位置）
+      reqs: {}, rorder: [], rseq: 0, // 同学之间的请求（借 / 送积分、约见面、问位置）
+      desk: 0 // #13 担保台冻结中的积分（担保台和互助单共用这一本账，余额就是同学的真实余额）
     };
   }
-  function fixState(st) { if (st && !st.reqs) { st.reqs = {}; st.rorder = []; st.rseq = 0; } return st; } // 旧版存档没有请求表
+  function fixState(st) { // 旧版存档没有请求表 / 担保台字段
+    if (st && !st.reqs) { st.reqs = {}; st.rorder = []; st.rseq = 0; }
+    if (st && !(st.desk >= 0)) st.desk = 0;
+    return st;
+  }
 
   function createHub(opts) {
     opts = opts || {};
@@ -774,10 +779,50 @@
     }
 
     function reconcile() {
-      var sum = 0; for (var id in s.bal) sum += s.bal[id];
+      var sum = 0, neg = false; for (var id in s.bal) { sum += s.bal[id]; if (s.bal[id] < 0) neg = true; }
       var held = 0; for (var t in s.threads) held += s.threads[t].frozen || 0;
+      var desk = s.desk || 0;
       var expect = INIT_BALANCE * Object.keys(s.bal).length; // 每个账户开户 100 积分（含注册的新同学）
-      return { ok: sum + s.escrow === expect && held === s.escrow, total: sum + s.escrow, expect: expect, escrow: s.escrow, held: held };
+      // 逐个账户重放：开户额 + 转入 − 转出（互助单、借送、担保台全在这本账里）必须等于余额——两人一增一减、总额不变也会被发现
+      var re = {}, bad = [];
+      for (var k in s.bal) re[k] = INIT_BALANCE;
+      for (var i = 0; i < s.ledger.length; i++) { var e = s.ledger[i]; if (re[e.from] != null) re[e.from] -= e.amount; if (re[e.to] != null) re[e.to] += e.amount; }
+      for (k in s.bal) if (re[k] !== s.bal[k]) bad.push(k);
+      return { ok: !neg && !bad.length && desk >= 0 && sum + s.escrow + desk === expect && held === s.escrow, total: sum + s.escrow + desk, expect: expect, escrow: s.escrow, held: held, desk: desk, replayBad: bad };
+    }
+
+    /* ---------- #13 担保台：和互助单同一本账 ----------
+     * 担保台每次动账（冻结 / 放款 / 退回）先在 Escrow.apply 里按真实余额算好，再整批记进这里：
+     * 冻结 = 同学余额 → 担保台；放款 = 担保台 → 跑腿人；退回 = 担保台 → 委托人。全部校验通过才动账。 */
+    function deskBook() {
+      var rec = reconcile();
+      return { accounts: clone(s.bal), book: { expect: INIT_BALANCE * Object.keys(s.bal).length, other: s.escrow, replayBad: rec.replayBad }, desk: s.desk || 0 };
+    }
+    function deskPost(txs, now) {
+      txs = txs || [];
+      var bal = clone(s.bal), desk = s.desk || 0;
+      for (var i = 0; i < txs.length; i++) {
+        var t = txs[i], a = t && t.amount;
+        if (!t || !(a > 0) || a > CAP || Math.round(a) !== a) return { ok: false, error: '担保台流水金额非法' };
+        if (t.kind === 'freeze') {
+          var f = t.from && t.from.account;
+          if (bal[f] == null || bal[f] < a) return { ok: false, error: '冻结方余额不足或不存在' };
+          bal[f] -= a; desk += a;
+        } else if (t.kind === 'release' || t.kind === 'refund') {
+          var to = t.to && t.to.account;
+          if (bal[to] == null || desk < a) return { ok: false, error: '收款方不存在或担保台冻结不足' };
+          desk -= a; bal[to] += a;
+        } else return { ok: false, error: '未知的担保台流水' };
+      }
+      if (!txs.length) return { ok: true, n: 0 };
+      s.bal = bal; s.desk = desk;
+      txs.forEach(function (t) {
+        var ref = { id: 'desk:' + t.orderId };
+        if (t.kind === 'freeze') ledger(ref, 'freeze', t.from.account, 'desk', t.amount, t.reason || '担保台冻结', t.at || now);
+        else ledger(ref, t.kind, 'desk', t.to.account, t.amount, t.reason || (t.kind === 'release' ? '担保台放款' : '担保台退回'), t.at || now);
+      });
+      touch(); emit('desk');
+      return { ok: true, n: txs.length };
     }
 
     return {
@@ -786,6 +831,7 @@
       load: function (st) { s = fixState(st); guards = {}; creditCache = null; touch(); emit('load'); },
       on: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (f) { return f !== fn; }); }; },
       publish: publish, request: request, answer: answer, act: act, tick: tick, reconcile: reconcile,
+      deskBook: deskBook, deskPost: deskPost, isBanned: function (id) { return !!(s.banned && s.banned[id]); },
       setRules: function (id, r) { s.rules[id] = r; touch(); emit('rules'); },
       // 新注册的同学：开户 100 虚拟积分（账本总额随人数同步增加，对账公式不变）
       addPerson: function (id) { if (s.bal[id] == null) { s.bal[id] = INIT_BALANCE; touch(); emit('people'); } },

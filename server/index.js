@@ -128,16 +128,22 @@ function createServer(opts = {}) {
   auth.registeredProfiles().forEach((p) => W.addPerson(p)); // 注册的同学先进世界，引擎恢复状态时才认得
   const audit = createAudit(db);
   let busRef = null;
-  const escrow = createEscrowService({ db, onChange: () => busRef && busRef.notify() });
+  // 担保台记在 A2A 同一本真实账本上：总线后创建，这里用 busRef 取
+  const escrow = createEscrowService({ db, hub: () => busRef, log, onChange: () => busRef && busRef.notify() });
   const settings = { simulate: db.setting('simulate', true) !== false };
   const bus = opts.bus || createBus({
     log, timing: opts.timing, ai: isConfigured(config) ? { client, config } : null,
     store: createHubStore(db), simulate: () => settings.simulate,
-    escrowVersion: () => escrow.snapshot.round + ':' + escrow.snapshot.version
+    // 担保台版本 + 真实账本条数：互助单、借送改了余额，担保台页面也要刷新
+    escrowVersion: () => escrow.snapshot.round + ':' + escrow.snapshot.version + ':' + (busRef ? busRef.core.state.ledger.length : 0),
+    onReset: () => escrow.reset({ fresh: true })
   });
   busRef = bus;
   db.all("SELECT id FROM users WHERE status = 'banned'").forEach((u) => bus.setBanned && bus.setBanned(u.id, true));
-  const escrowTick = setInterval(() => { try { escrow.tick(); } catch (e) { log(`[escrow] 定时结算出错：${e.message}`); } }, 1000);
+  let tickErr = '';
+  const escrowTick = setInterval(() => {
+    try { escrow.tick(); tickErr = ''; } catch (e) { if (e.message !== tickErr) log(`[escrow] 定时结算出错：${e.message}`); tickErr = e.message; } // 同一错误只记一次
+  }, 1000);
   if (escrowTick.unref) escrowTick.unref();
   const handleApp = createAppRoutes({ db, auth, bus, escrow, audit, log });
   const handleAdmin = createAdminRoutes({

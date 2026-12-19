@@ -233,29 +233,129 @@ test('上线模式（TUNTUN_DEMO=0）：一切都要登录；演示入口、模�
 });
 
 /* ---------------- 担保台（#13）服务端记账 ---------------- */
-test('#13 担保台：服务端用同一份 Escrow.apply 记账；幂等请求号；上线模式下身份由账号决定', async (t) => {
+test('#13 担保台：和互助单同一本真实账本；任何同学下单 / 接单；复核员必须是登录的管理员；幂等请求号', async (t) => {
   const s = await start();
   t.after(s.close);
+  const hub = () => s.srv.bus.core;
+  const tx = (cmd, cookie) => call(s.base, '/api/escrow/transact', { body: { cmd }, cookie });
   const c1 = { type: 'create', actor: 'xiaohe', title: '帮取快递', amount: '8', timeoutSec: 60, requestId: 'q1' };
-  const r1 = await call(s.base, '/api/escrow/transact', { body: { cmd: c1 } });
+  const r1 = await tx(c1);
   assert.equal(r1.json.ok, true);
-  const again = await call(s.base, '/api/escrow/transact', { body: { cmd: c1 } });
+  const oid = r1.json.result.orderId;
+  const again = await tx(c1);
   assert.equal(again.json.duplicate, true, '同一请求号只记一次账');
   assert.equal(again.json.snapshot.accounts.xiaohe, 10000 - 800);
-  const over = await call(s.base, '/api/escrow/transact', { body: { cmd: { type: 'create', actor: 'xiaohe', title: '超额', amount: '50.01', timeoutSec: 60, requestId: 'q2' } } });
-  assert.equal(over.json.ok, false);
+  // 真实账本：小禾的余额真的少了 8.00，担保台冻结 8.00，流水里有一条担保台冻结，全校对平
+  assert.equal(hub().state.bal.xiaohe, 9200);
+  assert.equal(hub().state.desk, 800);
+  assert.deepEqual(hub().state.ledger.filter((e) => e.tid === 'desk:' + oid).map((e) => [e.kind, e.from, e.to, e.amount]), [['freeze', 'xiaohe', 'desk', 800]]);
+  assert.equal(hub().reconcile().ok, true);
+  const over = await tx({ type: 'create', actor: 'xiaohe', title: '超额', amount: '50.01', timeoutSec: 60, requestId: 'q2' });
   assert.equal(over.json.error.code, 'LIMIT_PER_ORDER');
-  // 管理员登录后在担保台上就是复核员，自报身份无效
+  // 互助单那边也看得到这笔：小禾的 A2A 余额与担保台余额是同一个数
+  const view = await call(s.base, '/api/a2a/state?owner=xiaohe');
+  if (view.status === 200 && view.json.state) assert.equal(view.json.state.bal.xiaohe, 9200);
+
+  // 林同学（另一部手机）接单、送达；小禾确认 → 积分真的到了林同学的账户
+  assert.equal((await tx({ type: 'accept', actor: 'xiaohe', orderId: oid })).json.error.code, 'FORBIDDEN_ROLE', '不能接自己的单');
+  assert.equal((await tx({ type: 'accept', actor: 'lin', orderId: oid })).json.ok, true);
+  assert.equal((await tx({ type: 'deliver', actor: 'lin', orderId: oid })).json.ok, true);
+  const done = await tx({ type: 'confirm', actor: 'xiaohe', orderId: oid });
+  assert.equal(done.json.ok, true);
+  assert.equal(hub().state.bal.lin, 10800);
+  assert.equal(hub().state.desk, 0);
+  assert.equal(hub().reconcile().ok, true);
+
+  // 复核员：没登录管理员 → 只读并提示登录；管理员登录后才是复核员
+  const anon = await call(s.base, '/api/escrow/state?as=reviewer');
+  assert.equal(anon.json.canAct, false);
+  assert.equal(anon.json.needAdmin, true);
+  assert.equal((await tx({ type: 'resolve', actor: 'reviewer', orderId: oid, decision: 'refund', reason: 'x' })).status, 401);
   const adm = await login(s.base, 'admin', ADMIN_PW, true);
-  const st = await call(s.base, '/api/escrow/state?as=xiaohe', { cookie: adm });
+  const st = await call(s.base, '/api/escrow/state?as=reviewer', { cookie: adm });
   assert.equal(st.json.actor, 'reviewer');
-  assert.equal(st.json.fixedActor, true);
-  const r3 = await call(s.base, '/api/escrow/transact', { body: { cmd: { type: 'create', actor: 'xiaohe', title: '冒充下单', amount: '1', timeoutSec: 60, requestId: 'q3' } }, cookie: adm });
-  assert.equal(r3.json.ok, false);
-  assert.equal(r3.json.error.code, 'FORBIDDEN_ROLE');
-  // 注册同学不能碰 #13 沙盒
+  assert.equal((await call(s.base, '/api/escrow/state', { cookie: adm })).json.actor, 'reviewer', '不带 as：管理员就是复核员');
+  // 同一浏览器（三机演示台共用 Cookie）里其他手机仍按自己的账号操作（演示同学）
+  assert.equal((await call(s.base, '/api/escrow/state?as=achuan', { cookie: adm })).json.actor, 'achuan');
+  assert.equal((await tx({ type: 'create', actor: 'reviewer', title: '复核员下单', amount: '1', timeoutSec: 60 }, adm)).json.error.code, 'FORBIDDEN_ROLE');
+
+  // 争议 → 管理员裁决退回：真实余额回到委托人
+  const d = (await tx({ type: 'create', actor: 'achuan', title: '带晚饭', amount: '15', timeoutSec: 60 })).json.result.orderId;
+  assert.equal(hub().state.bal.achuan, 8500);
+  await tx({ type: 'accept', actor: 'chen', orderId: d });
+  assert.equal((await tx({ type: 'dispute', actor: 'chen', orderId: d, reason: '找不到人' })).json.ok, true);
+  assert.equal((await tx({ type: 'resolve', actor: 'reviewer', orderId: d, decision: 'refund', reason: '双方确认未完成' }, adm)).json.ok, true);
+  assert.equal(hub().state.bal.achuan, 10000);
+  assert.equal(hub().state.bal.chen, 10000);
+
+  // 注册同学：登录后用自己的账号下单；不能冒充别的注册同学
   const me = await register(s.base);
-  assert.equal((await call(s.base, '/api/escrow/transact', { body: { cmd: { type: 'tick' } }, cookie: me.cookie })).status, 403);
+  const mine = await tx({ type: 'create', actor: me.id, title: '注册同学下单', amount: '2', timeoutSec: 60 }, me.cookie);
+  assert.equal(mine.json.ok, true);
+  assert.equal(hub().state.bal[me.id], 9800);
+  assert.equal((await tx({ type: 'create', actor: me.id, title: '没登录冒充', amount: '1', timeoutSec: 60 })).status, 401);
+
+  // 只重置担保台：进行中的冻结原路退回委托人（记进真实账本），余额不改回开户额
+  const rs = await call(s.base, '/api/escrow/reset', { body: {} });
+  assert.equal(rs.json.ok, true);
+  assert.equal(hub().state.bal[me.id], 10000);
+  assert.equal(hub().state.bal.lin, 10800, '已放款的不回滚');
+  assert.equal(hub().state.desk, 0);
+  assert.equal(hub().reconcile().ok, true);
+  // 重置全校账本：担保台连带开新一轮
+  const round = s.srv.escrow.snapshot.round;
+  await tx({ type: 'create', actor: 'xiaohe', title: '重置前', amount: '3', timeoutSec: 60 });
+  await call(s.base, '/api/a2a/reset', { body: {} });
+  assert.notEqual(s.srv.escrow.snapshot.round, round);
+  assert.equal(s.srv.escrow.snapshot.orderIds.length, 0);
+  assert.equal(hub().state.bal.xiaohe, 10000);
+  assert.equal((await tx({ type: 'create', actor: 'xiaohe', title: '重置后', amount: '3', timeoutSec: 60 })).json.ok, true);
+  assert.equal(hub().reconcile().ok, true);
+});
+
+test('#13 担保台：重启后余额、冻结、订单都还在且对平；超时退回记进真实账本', async (t) => {
+  const dbFile = tmpDb();
+  let s = await start({ dbFile });
+  const r = await call(s.base, '/api/escrow/transact', { body: { cmd: { type: 'create', actor: 'lin', title: '重启前', amount: '6', timeoutSec: 15 } } });
+  const oid = r.json.result.orderId;
+  await s.close();
+  s = await start({ dbFile });
+  t.after(s.close);
+  assert.equal(s.srv.bus.core.state.bal.lin, 9400);
+  assert.equal(s.srv.bus.core.state.desk, 600);
+  assert.equal(s.srv.escrow.snapshot.orders[oid].status, 'pending');
+  const st = await call(s.base, '/api/escrow/state?as=lin');
+  assert.equal(st.json.snapshot.accounts.lin, 9400);
+});
+
+test('#13 担保台服务：超时无人接单 → 原路退回记进真实账本（虚拟时钟）；真实余额不够直接拒单、不动账', () => {
+  const { createBus } = require('../server/a2a/bus');
+  const { createEscrowService } = require('../server/escrow');
+  const db = openDb(':memory:');
+  let clock = Date.UTC(2026, 11, 18, 4, 0, 0), busRef = null;
+  const esc = createEscrowService({ db, hub: () => busRef, now: () => clock });
+  const bus = createBus({ store: createHubStore(db), now: () => clock, onReset: () => esc.reset({ fresh: true }) });
+  busRef = bus;
+  try {
+    const r = esc.transact({ type: 'create', actor: 'chen', title: '超时', amount: '5', timeoutSec: 15 });
+    assert.equal(r.ok, true);
+    assert.equal(bus.core.state.bal.chen, 9500);
+    clock += 14999;
+    assert.equal(esc.tick().changed, false, '截止前不退');
+    clock += 1;
+    const t = esc.tick();
+    assert.deepEqual(t.settled, [r.result.orderId]);
+    assert.equal(bus.core.state.bal.chen, 10000);
+    assert.deepEqual(bus.core.state.ledger.filter((e) => e.tid === 'desk:' + r.result.orderId).map((e) => e.kind), ['freeze', 'refund']);
+    assert.equal(bus.core.reconcile().ok, true);
+    // 落库：担保台快照与真实账本同一事务
+    assert.equal(Number(db.get("SELECT cents FROM balances WHERE owner = 'chen'").cents), 10000);
+    // 真实账本余额不够（被互助单花掉了）：担保台用的是真实余额，直接拒单，不动任何账
+    bus.core.state.bal.chen = 300; bus.core.state.desk = 0; // 模拟：余额只剩 3.00（仅本测试直接改内存）
+    const poor = esc.transact({ type: 'create', actor: 'chen', title: '余额不足', amount: '4', timeoutSec: 15 });
+    assert.equal(poor.ok, false);
+    assert.equal(poor.error.code, 'INSUFFICIENT');
+  } finally { bus.close(); db.close(); }
 });
 
 /* ---------------- 管理后台 ---------------- */

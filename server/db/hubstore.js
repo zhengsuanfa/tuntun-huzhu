@@ -16,7 +16,7 @@ function createHubStore(db) {
   function metaOf(s) {
     return JSON.stringify({
       v: s.v, seed: s.seed, rev: s.rev, seq: s.seq, tseq: s.tseq, aseq: s.aseq, lseq: s.lseq,
-      order: s.order, queue: s.queue, escrow: s.escrow, rseq: s.rseq || 0, rorder: s.rorder || [],
+      order: s.order, queue: s.queue, escrow: s.escrow, desk: s.desk || 0, rseq: s.rseq || 0, rorder: s.rorder || [],
       rules: s.rules, policy: s.policy, persona: s.persona, live: s.live, banned: s.banned || {}
     });
   }
@@ -146,7 +146,7 @@ function createHubStore(db) {
     for (const r of db.all('SELECT owner, cents FROM balances')) { bal[r.owner] = Number(r.cents); cache.bal.set(r.owner, bal[r.owner]); }
     const s = {
       v: m.v, seed: m.seed, rev: m.rev, seq: m.seq, tseq: m.tseq, aseq: m.aseq, lseq: m.lseq,
-      threads, order: (m.order || []).filter((id) => threads[id]), asks, queue: m.queue || [], bal, escrow: m.escrow || 0, ledger,
+      threads, order: (m.order || []).filter((id) => threads[id]), asks, queue: m.queue || [], bal, escrow: m.escrow || 0, desk: m.desk || 0, ledger,
       rules: m.rules || {}, policy: m.policy || {}, persona: m.persona || {}, live: m.live || [], banned: m.banned || {},
       reqs, rorder: (m.rorder || []).filter((id) => reqs[id]), rseq: m.rseq || 0
     };
