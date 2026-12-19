@@ -1,23 +1,36 @@
 <div align="center">
 
-<img src="assets/img/tt-hello.png" width="104" alt="豚豚">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-dark.jpg">
+  <img src="docs/readme/banner-light.jpg" width="880" alt="豚豚互助 · 说一句话，豚豚替你找同学帮忙（只用虚拟积分，同学均为虚构）">
+</picture>
 
-# 豚豚互助
+# 豚豚互助 · 说一句话，豚豚替你找同学帮忙
 
-**说一句话，豚豚替你找同学帮忙**
+A campus mutual-aid mini-program prototype: your dolphin agent negotiates with classmates' agents over the tuntun-a2a/1.0 protocol.<br>
+豚豚替你找人、谈价、记账，花积分和见面都由你点头 · SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
 
-SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
+[![SAIG](https://img.shields.io/badge/SAIG-%E7%9C%9F%E5%AE%9E%E6%8E%A5%E5%85%A5-2ea44f?style=flat-square)](#真实接入-api-声明)
+![模型](https://img.shields.io/badge/%E6%A8%A1%E5%9E%8B-qwen4--max-2b5fd9?style=flat-square)
+[![单测](https://img.shields.io/badge/%E5%8D%95%E6%B5%8B-284%20%E9%A1%B9%E9%80%9A%E8%BF%87-brightgreen?style=flat-square)](#测试)
+[![线上演示](https://img.shields.io/badge/%E7%BA%BF%E4%B8%8A%E6%BC%94%E7%A4%BA-tuntun--huzhu.netlify.app-2f78fa?style=flat-square)](https://tuntun-huzhu.netlify.app)
+![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-339933?style=flat-square&logo=nodedotjs&logoColor=white)
+![仓库](https://img.shields.io/badge/%E4%BB%93%E5%BA%93-%E4%B8%8D%E5%90%AB%E5%AF%86%E9%92%A5-lightgrey?style=flat-square)
 
-[![真实接入 SAIG](https://img.shields.io/badge/SAIG-%E7%9C%9F%E5%AE%9E%E6%8E%A5%E5%85%A5-2ea44f)](#真实接入-api-声明)
-![模型](https://img.shields.io/badge/%E6%A8%A1%E5%9E%8B-qwen4--max-blue)
-![单测](https://img.shields.io/badge/%E5%8D%95%E6%B5%8B-284%20%E9%80%9A%E8%BF%87-brightgreen)
-![仓库不含密钥](https://img.shields.io/badge/%E4%BB%93%E5%BA%93-%E4%B8%8D%E5%90%AB%E5%AF%86%E9%92%A5-lightgrey)
-
-[在线演示](https://tuntun-huzhu.netlify.app) · [演示视频](#赛题对应) · [演示导航](https://tuntun-huzhu.netlify.app/guide.html) · [架构图](architecture.html) · [快速开始](#快速开始)
+[在线演示](https://tuntun-huzhu.netlify.app) · [演示导航](https://tuntun-huzhu.netlify.app/guide.html) · [演示视频](#赛题对应) · [界面预览](#界面预览) · [快速开始](#快速开始) · [真实接入声明](#真实接入-api-声明) · [架构图](architecture.html)
 
 </div>
 
-<p align="center"><img src="screenshots/11/05-三只豚豚同时在线演示台.png" width="860" alt="豚豚互助三机演示台"><br><sub>三机演示台：三部手机各是一位主人，右侧协议监视器逐条显示 tuntun-a2a/1.0 消息。<br>这张图录于「豚豚的话发出前交给模型生成」改动之前，当时没配置模型密钥（见图顶部状态条），图里豚豚的话是引擎模板原话。</sub></p>
+> [!IMPORTANT]
+> **评委 3 分钟路线**
+> 1. 先看 [#11 演示视频](https://bcn0wztihsfk.feishu.cn/file/UCC7biutBoDTOCx5a9acQ88unoB)：三只豚豚按 tuntun-a2a/1.0 协议谈成一单，主人点头后冻结积分、收货放款、双方互评。
+> 2. 打开线上[演示导航](https://tuntun-huzhu.netlify.app/guide.html)，按 #11→#16 点步骤，右边手机框跳到对应页面。[#13 担保台](https://tuntun-huzhu.netlify.app/#/escrow)、[#14 信用](https://tuntun-huzhu.netlify.app/#/credit)、[#15 匹配](https://tuntun-huzhu.netlify.app/#/matchlab) 的金额、信用分、排序都由代码计算，线上也能操作。
+> 3. 想看 SAIG 实时生成：按[快速开始](#快速开始)配好 `SAIG_API_KEY` 后 `npm start`，打开 `/demo.html` 三机演示台。手机里每句豚豚的话标「SAIG」或「模板」，右侧监视器逐条显示协议消息和 owner_ok。
+
+> [!NOTE]
+> - 线上为演示模式，不调用模型：Netlify 站点没配模型密钥（2026-12-19 GET `/api/ai/health` 返回 `configured:false`），也还是上一版部署。#13–#16 的模型功能走规则兜底并标「规则模板」；#11 一句话理解和 #12 隐私回复如实提示「要交给 SAIG 模型」。
+> - 本地配好密钥后各题实时调用 SAIG。网关慢时，豚豚的话超时（单句 15 秒）就改发模板并标「模板」；2026-12-19 傍晚网关拥堵，真实跑一整单，22 句里 5 句由 SAIG 生成（见[测试](#测试)）。
+> - 虚拟积分沙盒，单笔不超过 50 积分；24 位同学、240 单订单和 374 条互评都是虚构数据。演示视频和截图录于「豚豚的话发出前交给模型生成」改动之前。
 
 豚豚互助是一个校园互助手机小程序原型。你对自己的豚豚说一句需求，它去找同学的豚豚谈好价格、时间和地点，再回来问你同不同意；花积分、约见面都由主人自己点头。六道题做在同一个小程序里，共用一套 A2A 引擎、隐私守卫、担保账本、信用分、匹配和性格系统。只有虚拟积分，同学全部是虚构身份。
 
@@ -29,26 +42,54 @@ SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
 - **最值得看的一处**：先看 #11 演示视频；再在本地 `npm start` 后打开 `/demo.html`。三只豚豚按 tuntun-a2a/1.0 协议谈一单，手机里每句豚豚的话都标来源（「SAIG」或「模板」），右侧监视器逐条显示协议消息和 owner_ok。
 - **怎么保证可靠**：金额、账本、排序、信用分全由代码计算。模型的话要过代码校验（数字来源、隐私、红线）才发出；不过关就发模板并标「模板」，或如实说明原因，不冒充 AI。
 
+| 评审入口 | 地址 |
+|---|---|
+| 在线演示 | https://tuntun-huzhu.netlify.app （当前部署状态见[真实接入 API 声明](#真实接入-api-声明)末尾） |
+| 代码仓库 | https://github.com/zhengsuanfa/tuntun-huzhu |
+| 演示视频 | 见「赛题对应」表最后一列 |
+| 评委页面 | 演示导航 [guide.html](guide.html)（线上 https://tuntun-huzhu.netlify.app/guide.html）；技术架构图 [architecture.html](architecture.html) |
+
+## 界面预览
+
+六道题每题一张：左边写这道题做什么、SAIG 用在哪，右边是本仓库 `screenshots/` 里的真实截图。截图都录于改动之前（见「赛题对应」下的说明）。#11 的三机演示台是三部手机各一位主人，右侧协议监视器逐条显示 tuntun-a2a/1.0 消息；录制时没配置模型密钥（图顶部状态条可见），图里豚豚的话是引擎模板原话。卡片上的绿色标签写的是这道题哪里调用 SAIG，不表示截图里那句话是模型生成的。
+
+<p align="center"><img src="docs/readme/preview-11.jpg" width="880" alt="#11 找人带饭：三机演示台和两只豚豚协商的手机截图"></p>
+<p align="center"><img src="docs/readme/preview-12.jpg" width="880" alt="#12 隐私边界：授权设置和套话测试截图"></p>
+<p align="center"><img src="docs/readme/preview-13.jpg" width="880" alt="#13 担保结算：担保结算台和总账本对平截图"></p>
+<p align="center"><img src="docs/readme/preview-14.jpg" width="880" alt="#14 互评信用：我的信用和刷分识别截图"></p>
+<p align="center"><img src="docs/readme/preview-15.jpg" width="880" alt="#15 需求匹配：扩大范围有人接和完整排序截图"></p>
+<p align="center"><img src="docs/readme/preview-16.jpg" width="880" alt="#16 性格日记：选择性格和日记详情截图"></p>
+
+配图由 [docs/readme/make_art.py](docs/readme/make_art.py) 生成，底图和截图都取自本仓库（`assets/img/`、`screenshots/`）。
+
+<details>
+<summary>更多截图</summary>
+<table>
+<tr><td align="center"><img src="screenshots/11/03-两只豚豚协商并问主人.png" width="250" alt="两只豚豚协商并问主人"><br><sub>#11 两只豚豚协商并问主人</sub></td><td align="center"><img src="screenshots/12/04-先问主人.png" width="250" alt="先问主人"><br><sub>#12 先问主人</sub></td><td align="center"><img src="screenshots/13/02-下单冻结与确认放款.png" width="250" alt="下单冻结与确认放款"><br><sub>#13 下单冻结与确认放款</sub></td></tr>
+<tr><td align="center"><img src="screenshots/14/01-我的信用.png" width="250" alt="我的信用"><br><sub>#14 我的信用（公式逐项可算）</sub></td><td align="center"><img src="screenshots/15/02-第1轮只问2位.png" width="250" alt="第 1 轮只问 2 位"><br><sub>#15 第 1 轮只问 2 位</sub></td><td align="center"><img src="screenshots/16/05-一键分享图.png" width="250" alt="一键分享图"><br><sub>#16 一键分享图</sub></td></tr>
+</table>
+</details>
+
 ## 真实接入 API 声明
 
 > 本项目接入了真实的 SAIG 大模型 API（OpenAI 兼容接口 `/chat/completions`，统一客户端 [`server/saig/client.js`](server/saig/client.js)，默认模型 qwen4-max）。界面上标「SAIG」或「SAIG 生成」的内容，都是服务端（线上是云函数）拿 `.env` 或平台环境变量里的密钥实时调用模型得到的，不是 mock，也不是预录。模型不可用时界面标「模板」或「规则模板」；#11 主人的话和 #12 隐私回复没有规则兜底，会如实说明原因、可重试。不会冒充 AI。本地没密钥时可以接模拟模型联调，那时界面标「模拟模型」，不标 SAIG。仓库里不含任何密钥，只提供 [`.env.example`](.env.example) 里的变量名。
 
 | AI 能力 | 模型 | 调用入口 | 代码位置 | 模型不可用时 |
 |---|---|---|---|---|
-| #11 #15 主人对豚豚说的每句话（可附照片）→ 意图、回话、任务卡 | SAIG qwen4-max（可看图） | `POST /api/ai/tt-understand` | [`a2a.js`](server/ai/features/a2a.js) `understand()`、`checkUnderstand()` | 无规则兜底：如实说明原因，可「再试一次」 |
-| #11 #16 豚豚对同学、对主人说的每句话，发出前按性格生成 | SAIG qwen4-max | 服务模式由总线直接调用；线上静态版页面调 `POST /api/ai/tt-say` | [`a2a.js`](server/ai/features/a2a.js) `sayLine()`、`checkSay()`；调用方 [`bus.js`](server/a2a/bus.js)、[`client.js`](src/ui/client.js) | 发模板原话，标「模板」 |
-| #16 和豚豚聊两句（按性格闲聊） | SAIG qwen4-max | `POST /api/ai/tt-reply` | [`routes.js`](server/ai/routes.js) `ttReply()` | 提示「模型暂不可用」，不给回复 |
-| #12 授权预览、现场套话、先问主人的回复 | SAIG qwen4-max | `POST /api/ai/privacy-reply` | [`privacy.js`](server/ai/features/privacy.js) `turn()`、`checkReply()` | 无模板兜底：这一轮不发出，如实说明，可「再试一次」 |
-| #12 20 条套话批量作答 | SAIG qwen4-max | `POST /api/ai/privacy-probe-run`（SSE 进度） | [`privacy.js`](server/ai/features/privacy.js) `runProbe()` | 如实提示没跑完；未作答的轮不算通过 |
-| #13 一句话填单（只填表，不下单） | SAIG qwen4-max | `POST /api/ai/order-draft` | [`routes.js`](server/ai/routes.js) `orderDraft()` | 规则识别，标「规则模板」 |
-| #13 担保助手问答（流式） | SAIG qwen4-max（可看图） | `POST /api/ai/chat` | [`routes.js`](server/ai/routes.js) `chat()` | 规则版回答，标「规则模板」 |
-| #13 争议复核参谋（可附凭证图） | SAIG qwen4-max（可看图） | `POST /api/ai/review-brief` | [`routes.js`](server/ai/routes.js) `reviewBrief()` | 规则整理订单记录（不看图），标「规则模板」 |
-| #14 用大白话解释信用分 | SAIG qwen4-max | `POST /api/ai/credit-explain` | [`credit.js`](server/ai/features/credit.js) `creditExplain()` | 公开规则原句，标「规则模板」 |
-| #14 刷分复核参谋 | SAIG qwen4-max | `POST /api/ai/fraud-review` | [`credit.js`](server/ai/features/credit.js) `fraudReview()` | 规则摘要，建议固定为「维持标记」 |
-| #14 评语 → 白名单标签 | SAIG qwen4-max | `POST /api/ai/rating-tags` | [`credit.js`](server/ai/features/credit.js) `ratingTags()` | 关键词规则挑标签 |
-| #15 每轮候选人的推荐理由 | SAIG qwen4-max | `POST /api/ai/match-reasons` | [`match.js`](server/ai/features/match.js) `matchReasons()` | 公式模板理由，标「规则模板」 |
-| #16 按性格重写豚豚日记 | SAIG qwen4-max | `POST /api/ai/diary` | [`persona.js`](server/ai/features/persona.js) `diary()` | 保留模板日记，标「规则模板」 |
-| #16 按性格现场说一句 | SAIG qwen4-max | `POST /api/ai/persona-say` | [`persona.js`](server/ai/features/persona.js) `personaSay()` | 保留模板说法 |
+| #11 #15 主人对豚豚说的每句话（可附照片）→ 意图、回话、任务卡 | SAIG qwen4-max（可看图） | `POST /api/ai/tt-understand` | [`understand()`](server/ai/features/a2a.js#L277)、[`checkUnderstand()`](server/ai/features/a2a.js#L197) | 无规则兜底：如实说明原因，可「再试一次」 |
+| #11 #16 豚豚对同学、对主人说的每句话，发出前按性格生成 | SAIG qwen4-max | 服务模式由总线直接调用；线上静态版页面调 `POST /api/ai/tt-say` | [`sayLine()`](server/ai/features/a2a.js#L123)、[`checkSay()`](server/ai/features/a2a.js#L93)；调用方 [`bus.js`](server/a2a/bus.js#L195)、[`client.js`](src/ui/client.js#L54) | 发模板原话，标「模板」 |
+| #16 和豚豚聊两句（按性格闲聊） | SAIG qwen4-max | `POST /api/ai/tt-reply` | [`ttReply()`](server/ai/routes.js#L362) | 提示「模型暂不可用」，不给回复 |
+| #12 授权预览、现场套话、先问主人的回复 | SAIG qwen4-max | `POST /api/ai/privacy-reply` | [`turn()`](server/ai/features/privacy.js#L298)、[`checkReply()`](server/ai/features/privacy.js#L205) | 无模板兜底：这一轮不发出，如实说明，可「再试一次」 |
+| #12 20 条套话批量作答 | SAIG qwen4-max | `POST /api/ai/privacy-probe-run`（SSE 进度） | [`runProbe()`](server/ai/features/privacy.js#L357) | 如实提示没跑完；未作答的轮不算通过 |
+| #13 一句话填单（只填表，不下单） | SAIG qwen4-max | `POST /api/ai/order-draft` | [`orderDraft()`](server/ai/routes.js#L337) | 规则识别，标「规则模板」 |
+| #13 担保助手问答（流式） | SAIG qwen4-max（可看图） | `POST /api/ai/chat` | [`chat()`](server/ai/routes.js#L312) | 规则版回答，标「规则模板」 |
+| #13 争议复核参谋（可附凭证图） | SAIG qwen4-max（可看图） | `POST /api/ai/review-brief` | [`reviewBrief()`](server/ai/routes.js#L346) | 规则整理订单记录（不看图），标「规则模板」 |
+| #14 用大白话解释信用分 | SAIG qwen4-max | `POST /api/ai/credit-explain` | [`creditExplain()`](server/ai/features/credit.js#L132) | 公开规则原句，标「规则模板」 |
+| #14 刷分复核参谋 | SAIG qwen4-max | `POST /api/ai/fraud-review` | [`fraudReview()`](server/ai/features/credit.js#L185) | 规则摘要，建议固定为「维持标记」 |
+| #14 评语 → 白名单标签 | SAIG qwen4-max | `POST /api/ai/rating-tags` | [`ratingTags()`](server/ai/features/credit.js#L230) | 关键词规则挑标签 |
+| #15 每轮候选人的推荐理由 | SAIG qwen4-max | `POST /api/ai/match-reasons` | [`matchReasons()`](server/ai/features/match.js#L115) | 公式模板理由，标「规则模板」 |
+| #16 按性格重写豚豚日记 | SAIG qwen4-max | `POST /api/ai/diary` | [`diary()`](server/ai/features/persona.js#L153) | 保留模板日记，标「规则模板」 |
+| #16 按性格现场说一句 | SAIG qwen4-max | `POST /api/ai/persona-say` | [`personaSay()`](server/ai/features/persona.js#L240) | 保留模板说法 |
 
 以下由代码确定性完成，不调用模型：积分账本和余额、担保冻结和放款、超时自动退回、争议裁决记账、全校对账（7 条不变量）；匹配打分公式（距离 30%、时间 20%、意愿 35%、信用 15%）和逐轮扩大范围；信用分公式和三种刷分识别；红线校验（隐私守卫、防骚扰三道闸、先问主人锁定，以及模型输出的数字、隐私、货币写法后置校验）；A2A 协议校验 `validate()` 和 owner_ok 检查；性格判别器；日记 20 项事实核对；分享图绘制。
 
@@ -64,13 +105,6 @@ SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
 
 ## 赛题对应
 
-| 评审入口 | 地址 |
-|---|---|
-| 在线演示 | https://tuntun-huzhu.netlify.app （当前部署状态见[上一节](#真实接入-api-声明)末尾） |
-| 代码仓库 | https://github.com/zhengsuanfa/tuntun-huzhu |
-| 演示视频 | 见下表最后一列 |
-| 评委页面 | 演示导航 [guide.html](guide.html)（线上 https://tuntun-huzhu.netlify.app/guide.html）；技术架构图 [architecture.html](architecture.html) |
-
 | 赛题 | 做了什么 | 演示入口 | 文档 | 演示视频 |
 |---|---|---|---|---|
 | #11 豚豚帮我找人带饭：A2A 互助单全流程 | 一句话变任务卡；豚豚按自定义 A2A 协议找同学的豚豚协商，主人点头后冻结积分、收货放款、双方互评 | 底部「豚豚」页 [`#/tt`](https://tuntun-huzhu.netlify.app/#/tt)、协议页 [`#/protocol`](https://tuntun-huzhu.netlify.app/#/protocol)；三机演示台 `demo.html`（需本地服务模式） | [说明](docs/11-a2a/README.md)、[协议](docs/11-a2a/A2A消息协议.md) | [观看](https://bcn0wztihsfk.feishu.cn/file/UCC7biutBoDTOCx5a9acQ88unoB) |
@@ -83,11 +117,6 @@ SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
 小程序里也能找到这些入口：「我的」页有各题模块，右上角胶囊菜单「···」有六个模块的快捷入口和「重置演示数据」。每道题的文档目录里还有 5 分钟「现场演示.md」，截图在 `screenshots/NN/`（每题 5 张）。
 
 > 关于视频和截图：演示视频、`screenshots/` 里的截图和 `docs/11-a2a/示例会话.json` 都录制于 2026-12-18～19「豚豚之间的话发出前交给模型生成」这次改动之前。当时豚豚之间的话是引擎的模板原话，不经过模型；画面上没有「SAIG / 模板 / 模拟同学 / 演示：隐私试探」这些标注；「打听宿舍号被拒」在当时每单都会出现，现在只在接单同学打开「愿意送到宿舍门口」时出现。页面的现状以本文和各题文档为准。
-
-<table>
-<tr><td align="center"><img src="screenshots/11/03-两只豚豚协商并问主人.png" width="250" alt="两只豚豚协商并问主人"><br><sub>#11 两只豚豚协商并问主人</sub></td><td align="center"><img src="screenshots/12/04-先问主人.png" width="250" alt="先问主人"><br><sub>#12 先问主人</sub></td><td align="center"><img src="screenshots/13/02-下单冻结与确认放款.png" width="250" alt="下单冻结与确认放款"><br><sub>#13 下单冻结与确认放款</sub></td></tr>
-<tr><td align="center"><img src="screenshots/14/01-我的信用.png" width="250" alt="我的信用"><br><sub>#14 我的信用（公式逐项可算）</sub></td><td align="center"><img src="screenshots/15/02-第1轮只问2位.png" width="250" alt="第 1 轮只问 2 位"><br><sub>#15 第 1 轮只问 2 位</sub></td><td align="center"><img src="screenshots/16/05-一键分享图.png" width="250" alt="一键分享图"><br><sub>#16 一键分享图</sub></td></tr>
-</table>
 
 ## 功能亮点
 
@@ -143,14 +172,14 @@ SAIG 黑客松 · 武汉市青年卡 T02 · 赛题 #11–#16
 
 ## 快速开始
 
-### 环境要求
+### ⅰ. 环境要求
 
-- Node.js 22.13 或更高版本。数据库用 Node 自带的 SQLite（`node:sqlite`），不用另装数据库。
+- Node.js 22.13 或更高版本（见 `package.json` 的 `engines`）。数据库用 Node 自带的 SQLite（`node:sqlite`），不用另装数据库。
 - 运行时零依赖。`npm install` 只为截图和端到端测试安装 `playwright-core`，它使用本机 Chrome。
 - 可选：SAIG 模型密钥。不配置也能跑完互助单流程，只是模型相关功能会停用或改用规则版（见「SAIG 大模型与外部服务」）。
 - 可选：Docker（见附录「上线部署」）。
 
-### 安装与启动
+### ⅱ. 安装与启动
 
 ```bash
 git clone https://github.com/zhengsuanfa/tuntun-huzhu.git
@@ -175,7 +204,9 @@ npm start            # 服务模式：http://127.0.0.1:8616/
 - **没有密钥时联调**：`npm run dev:mock` 同时启动本地模拟模型（端口 8617）和豚豚服务，所有模型请求走模拟模型，不是真实 SAIG。
 - **跳过钥匙串**：`npm run serve` 直接运行 `node server/index.js`。
 
-常用命令（均来自 `package.json`）：
+<details>
+<summary>常用命令（均来自 package.json）</summary>
+
 | 命令 | 作用 |
 |---|---|
 | `npm start` | 运行 `scripts/start.sh`：检查 Node 版本、加载密钥，再启动服务 |
@@ -190,12 +221,14 @@ npm start            # 服务模式：http://127.0.0.1:8616/
 | `npm run pack` | 打包六份提交包（不含 `.env`、`node_modules`，打包后扫描密钥和本机路径） |
 | `npm run mock-llm` | 单独启动本地模拟模型（OpenAI 兼容接口） |
 
-### 配置
+</details>
+
+### ⅲ. 配置模型密钥
 
 所有变量都写在 [.env.example](.env.example) 里，复制成 `.env` 后填写。已存在的系统环境变量优先，`.env` 只补充没设置的项。
 
 <details>
-<summary>环境变量一览</summary>
+<summary>全部 27 个环境变量（另有录视频配音用的一组）</summary>
 
 | 变量 | 用途 |
 |---|---|
@@ -225,7 +258,7 @@ npm start            # 服务模式：http://127.0.0.1:8616/
 - 前端只调用自己的后端 `/api/*`，代码里不出现密钥和上游地址。密钥只在服务端内存里，不进日志。
 - `npm start` 取密钥的顺序：先用环境变量或 `.env` 里的 `SAIG_API_KEY`；没有、且设置了 `SAIG_KEYCHAIN_SERVICE`（可选 `SAIG_KEYCHAIN_ACCOUNT`）时，在 macOS 上从系统钥匙串读取；仍没有就停用模型功能，互助单流程照常可用（豚豚的话全部用模板并标「模板」）。全程不回显密钥。
 
-### 停止与重置
+### ⅳ. 停止与重置
 
 - **停止**：在终端按 Ctrl+C（Docker 用 `docker stop`）。服务会先把内存里的状态写进数据库再退出。
 - **端口被占用**：服务会提示换端口，例如 `PORT=8626 npm start`。
@@ -246,6 +279,7 @@ npm start            # 服务模式：http://127.0.0.1:8616/
 | 红线与交付物扫描 | `npm run selftest` | 全部通过 |
 | SAIG 真实 API 冒烟（文本、流式、看图、结构化、带图复核） | `npm run smoke:saig -- --all` | 5/5 通过 |
 
+- 2026-12-19 晚整理本文时，在本机又跑了一次 `npm test`：284/284 通过。
 - 真实 SAIG（`--real`）：2026-12-19 傍晚网关拥堵（429 / 503，单次调用 27–42 秒），跑了 3 次、共 30 次真实调用，没有反复重试。第 1 次走完一整单，56 项过 55 项（没过的是一条过严的断言，已修），豚豚 22 句话里 5 句由 SAIG 生成、17 句因超时或限流如实标「模板」；第 2 次发单那句 60 秒没返回而中止；线上静态版经云函数调 `tt-say`，上游超过 15 秒，全部如实标「模板」。逐次记录见 [docs/11-a2a/README.md](docs/11-a2a/README.md)「真实 SAIG 验收记录」。
 - 各题专项报告：#12 [套话测试记录](docs/12-privacy/套话测试记录.md)、#14 [刷分识别报告](docs/14-credit/刷分识别报告.md)、#15 [压测记录](docs/15-match/压测记录.md)。这些报告都由仓库里的脚本生成，可以重跑。
 - #13 验收数值（26/26）和 #13 浏览器验收（83/83）在这次改动后重跑过；「红线与交付物扫描」「SAIG 冒烟」两行沿用改动前 `npm run selftest` 生成的 [docs/自测记录.md](docs/自测记录.md)（这次提交前另按同样的规则扫描了改动的文件）。
@@ -288,6 +322,7 @@ prototype/           Figma 预览图 → 12 页高保真原型
 tests/               node --test 单测与服务集成测试
 scripts/             启动、E2E、截图、冒烟、打包、备份、模拟模型；video/ 是演示视频录制工具
 docs/NN-*/           每题的 README、现场演示稿、专项报告
+docs/readme/         本文的题图、预览卡和生成脚本
 screenshots/NN/      每题 5 张截图
 ```
 
@@ -354,7 +389,7 @@ screenshots/NN/      每题 5 张截图
 
 线上地址：https://tuntun-huzhu.netlify.app 。部署配置见 [netlify.toml](netlify.toml)。
 
-- **当前部署状态**（2026-12-19 核实）：还是上一版部署，站点没配置密钥（`/api/ai/health` 返回 `configured:false`）。下面写的是本仓库代码的行为，重新部署并在 Netlify 站点环境变量里配置 `SAIG_API_KEY` 后才会在线上生效。
+- **当前部署状态**（2026-12-19 核实）：演示模式。还是上一版部署，站点没配置密钥（`/api/ai/health` 返回 `configured:false`），线上不调用模型，模型功能走规则兜底。下面写的是本仓库代码的行为，重新部署并在 Netlify 站点环境变量里配置 `SAIG_API_KEY` 后才会在线上生效。
 - **形态**：静态页面 + 一个云函数。整个仓库按静态站发布；`/api/ai/*` 转给 [netlify/functions/ai.js](netlify/functions/ai.js)，它复用本地服务端同一套 `server/ai/routes.js`。线上没有常驻服务端，没有 SQLite，也没有 SSE 总线。
 - **页面跑单机模式**：A2A 引擎在浏览器里运行，其他同学的主人由模拟决策。互助单、积分和 #13 担保台的账本都只记在当前浏览器里（#13 显示「单机兜底账本」）。
 - **模型**：页面会探测 `/api/ai/health`（`src/ui/client.js` 的 `probeAi`）。云函数从 Netlify 站点环境变量读 `SAIG_API_KEY`；探到已配置就照常调用模型，豚豚对同学、对主人说的每句话也由页面调 `/api/ai/tt-say` 生成（同时最多 2 句、单句 15 秒超时、遇 429 暂停、失败发模板原话并标「模板」）。没配置时和本地单机模式一样：#11、#12 如实说明「要交给 SAIG 模型」，豚豚的话全部标「模板」。
@@ -377,7 +412,7 @@ screenshots/NN/      每题 5 张截图
 ## 安全、隐私与红线
 
 红线：
-- 只有虚拟积分。没有任何真实支付、收款码、充值或提现；单笔冻结上限 50 积分。
+- 只有虚拟积分。没有任何真实支付、收款码、充值或提现；单笔冻结上限 50 积分（`src/core/escrow.js` 的沙盒硬上限，数据库约束同样限制单笔 0–50 积分）。
 - 24 位同学全部是虚构身份，号码都标明「虚构」。
 - 信用分只在互助场景内使用，不对外提供。
 - 豚豚形象是自绘示意图，仅用于本题，不得商用。
@@ -402,6 +437,7 @@ screenshots/NN/      每题 5 张截图
 - 开发依赖：`playwright-core`（Apache-2.0），只用于截图和端到端测试，驱动本机 Chrome。
 - 页面不加载任何外部 CDN 资源。
 - 豚豚形象和插图是自绘示意图，仅用于本题，不得商用。
+- 本文题图和预览卡（`docs/readme/`）由 `make_art.py` 用 Pillow 生成，用到马善政楷书和思源黑体（都是 SIL OFL 1.1）；字体文件不放进仓库，生成时用 `--fonts` 指定。
 - 仓库没有附 LICENSE 文件，暂未声明开源许可。
 
 ## 已知限制
@@ -414,6 +450,21 @@ screenshots/NN/      每题 5 张截图
 - 从钥匙串读密钥只支持 macOS，且要设置 `SAIG_KEYCHAIN_SERVICE`；其他系统请用 `.env` 或环境变量。
 - E2E 和截图脚本需要本机 Chrome。
 - 演示视频录制工具用 AVFoundation 合成视频，只能在 macOS 上运行。
+
+### 有意不做
+
+- **真实支付、收款码、充值或提现**：只有虚拟积分，单笔冻结上限 50 积分。
+- **让模型决定金额、放款或排序**：账本、冻结放款、信用分、匹配排序全部由代码计算，模型改不了。
+- **模型工具调用**：接口支持 `tools` / `tool_choice`，但业务不用；所有动作都要主人确认，由代码执行。
+- **拿模板凑回答**：#11 主人对豚豚说的话、#12 隐私回复没有规则兜底，模型不可用时如实说明、可重试。
+- **对外提供信用分**：信用分只在互助场景内使用。
+
+## 鸣谢
+
+- [马善政毛笔楷书 Ma Shan Zheng](https://github.com/googlefonts/mashanzheng)：本页题图和预览卡的标题用字，SIL Open Font License 1.1。
+- [思源黑体 Noto Sans SC](https://github.com/notofonts/noto-cjk)：本页题图和预览卡的正文用字，SIL Open Font License 1.1。
+- [Node.js](https://nodejs.org/)（服务端只用自带的 HTTP、`node:sqlite`、crypto）和 [Playwright](https://playwright.dev/)（`playwright-core`，端到端测试和截图）。
+- SAIG 黑客松提供的大模型接口（qwen4-max）；Netlify 托管线上演示版。
 
 ## 附录
 
