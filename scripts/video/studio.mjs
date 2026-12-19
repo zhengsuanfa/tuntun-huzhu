@@ -76,38 +76,76 @@ function ensureCompose(workDir) {
   return bin;
 }
 
-// 录制位：整台电脑同时最多 VIDEO_SLOTS（默认 2）个录制在跑，跨项目、跨会话共用；进程退出（含崩溃）自动让位
+// 录制位：整台电脑同时最多 N 个录制在跑，跨项目、跨会话共用；进程退出（含崩溃）自动让位。
+// N 取 VIDEO_SLOTS 环境变量，否则读共享文件 $TMPDIR/video-record-slots/max（可随时改，排队中的进程会跟着变），默认 3。
+// 优先级：共享文件 $TMPDIR/video-record-slots/priority 每行「序号 路径片段」，按项目根目录路径匹配，序号小的先录；
+// 排队时登记 wait-<pid>.json，有空位时只有排在前面的人都轮到了才轮到自己（同级先到先得）。VIDEO_PRIORITY 可直接指定序号。
 const SLOT_DIR = path.join(os.tmpdir(), 'video-record-slots');
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+function readJson(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } }
+function myRank() {
+  const env = Number(process.env.VIDEO_PRIORITY);
+  if (env) return env;
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(SLOT_DIR, 'priority'), 'utf8').split('\n'); } catch {}
+  const where = [ROOT, process.cwd()].join('\n');
+  for (const l of lines) {
+    const m = l.trim().match(/^(\d+)\s+(.+)$/);
+    if (m && where.includes(m[2].trim())) return Number(m[1]);
+  }
+  return 99;
+}
 export async function acquireSlot(label) {
-  const slots = Math.max(1, Number(process.env.VIDEO_SLOTS) || 2);
   fs.mkdirSync(SLOT_DIR, { recursive: true });
-  const t0 = Date.now();
+  const maxSlots = () => { let n = Number(process.env.VIDEO_SLOTS); if (!n) { try { n = Number(fs.readFileSync(path.join(SLOT_DIR, 'max'), 'utf8').trim()); } catch {} } return Math.max(1, Math.min(8, n || 3)); };
+  const rank = myRank();
+  const at = Date.now();
+  const waitFile = path.join(SLOT_DIR, `wait-${process.pid}-${at}.json`);
+  fs.writeFileSync(waitFile, JSON.stringify({ pid: process.pid, label, rank, at }));
+  const unwait = () => fs.rmSync(waitFile, { force: true });
+  process.once('exit', unwait);
   let told = false;
   for (;;) {
-    for (let i = 1; i <= slots; i++) {
-      const d = path.join(SLOT_DIR, 'slot-' + i);
-      try {
-        fs.mkdirSync(d);
-        fs.writeFileSync(path.join(d, 'owner.json'), JSON.stringify({ pid: process.pid, label, at: new Date().toISOString() }));
-        const release = () => fs.rmSync(d, { recursive: true, force: true });
-        process.once('exit', release);
-        return release;
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        let o = null;
-        try { o = JSON.parse(fs.readFileSync(path.join(d, 'owner.json'), 'utf8')); } catch {}
-        const stale = o ? !pidAlive(o.pid) : Date.now() - fs.statSync(d).mtimeMs > 60_000;
-        if (stale) { fs.rmSync(d, { recursive: true, force: true }); i--; }
+    const slots = maxSlots();
+    const names = fs.readdirSync(SLOT_DIR);
+    // 清掉已退出进程的占位和登记
+    for (const n of names) {
+      const f = path.join(SLOT_DIR, n);
+      if (n.startsWith('slot-')) {
+        const o = readJson(path.join(f, 'owner.json'));
+        let stale = false;
+        if (o) stale = !pidAlive(o.pid);
+        else { try { stale = Date.now() - fs.statSync(f).mtimeMs > 60_000; } catch {} }
+        if (stale) fs.rmSync(f, { recursive: true, force: true });
+      } else if (n.startsWith('wait-')) {
+        const o = readJson(f);
+        if (o && !pidAlive(o.pid)) fs.rmSync(f, { force: true });
+      }
+    }
+    const busy = [];
+    for (let i = 1; i <= slots; i++) if (fs.existsSync(path.join(SLOT_DIR, 'slot-' + i))) busy.push(i);
+    const ahead = fs.readdirSync(SLOT_DIR).filter((n) => n.startsWith('wait-')).map((n) => readJson(path.join(SLOT_DIR, n)))
+      .filter((o) => o && o.pid !== process.pid && (o.rank < rank || (o.rank === rank && o.at < at))).length;
+    if (slots - busy.length > ahead) {
+      for (let i = 1; i <= slots; i++) {
+        const d = path.join(SLOT_DIR, 'slot-' + i);
+        try {
+          fs.mkdirSync(d);
+          fs.writeFileSync(path.join(d, 'owner.json'), JSON.stringify({ pid: process.pid, label, rank, at: new Date().toISOString() }));
+          unwait();
+          const release = () => fs.rmSync(d, { recursive: true, force: true });
+          process.once('exit', release);
+          return release;
+        } catch (e) { if (e.code !== 'EEXIST') throw e; }
       }
     }
     if (!told) {
-      const who = fs.readdirSync(SLOT_DIR).map((n) => { try { return JSON.parse(fs.readFileSync(path.join(SLOT_DIR, n, 'owner.json'), 'utf8')).label; } catch { return n; } });
-      console.log(`录制位已满（同时最多 ${slots} 个：${who.join('、')}），排队等待…`);
+      const who = busy.map((i) => (readJson(path.join(SLOT_DIR, 'slot-' + i, 'owner.json')) || {}).label || 'slot-' + i);
+      console.log(`录制位已满（同时最多 ${slots} 个：${who.join('、')}），优先级 ${rank}，前面还有 ${ahead} 个在等，排队中…`);
       told = true;
     }
-    if (Date.now() - t0 > 4 * 3600_000) throw new Error('排队等录制位超过 4 小时，放弃');
-    await sleep(4000);
+    if (Date.now() - at > 4 * 3600_000) { unwait(); throw new Error('排队等录制位超过 4 小时，放弃'); }
+    await sleep(3000);
   }
 }
 
