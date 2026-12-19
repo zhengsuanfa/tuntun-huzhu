@@ -8,6 +8,7 @@
     "serve": "node server/index.js",
     "test": "node --test tests/*.test.js",
     "e2e": "node scripts/e2e.mjs",
+    "e2e:static": "node scripts/e2e-static.mjs",
     "smoke:saig": "node scripts/saig-smoke.js",
     "proto": "node scripts/build-proto.js && node scripts/build-proto.js figma",
     "pack": "bash scripts/pack.sh",

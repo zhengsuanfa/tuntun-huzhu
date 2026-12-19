@@ -1,6 +1,8 @@
 /* 豚豚 · A2A 客户端
    - 服务模式（npm start）：所有豚豚跑在本机服务端，多部手机/多个标签页共享同一校园（SSE 推送状态，POST 下发主人指令）
-   - 单机模式（任意静态服务器）：在页面里跑同一个引擎，只有当前主人是真人，其他同学的主人由模拟决策
+   - 单机模式（任意静态服务器）：在页面里跑同一个引擎，只有当前主人是真人，其他同学的主人由模拟决策（界面标「模拟同学」）
+   - 线上静态版（Netlify）：单机模式 + /api/ai/* 云函数。探到模型已配置，豚豚对外说的话和问主人的话发出前
+     由本页调用 /api/ai/tt-say 生成（和服务模式同一套提示词与校验）；没配置或失败就用模板原话，界面标「模板」
    两种模式共用 src/core/a2a.js，页面只调用 TT.hub 的方法 */
 (function () {
   'use strict';
@@ -43,9 +45,73 @@
   }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(core.state)); } catch (e) {} }
   function makeCore(saved) {
-    var c = A.createHub({ seed: 'tuntun-demo', state: saved || undefined, isHuman: function (id) { return id === TT.me(); } });
-    c.on(function () { persist(); });
+    var mine = function (id) { return id === TT.me(); };
+    var c = A.createHub({ seed: 'tuntun-demo', state: saved || undefined, isHuman: mine, isOnline: mine, voice: voice.on });
+    c.on(function () { persist(); if (voice.on) setTimeout(voicePump, 0); });
     return c;
+  }
+
+  /* ---------- 线上静态版：豚豚说的话发出前调用 /api/ai/tt-say 生成 ----------
+   * 同时最多 2 句、单句 15 秒超时、同一句不重试；失败就用模板原话并标原因。
+   * 429（同一网络调用太频繁）→ 按 Retry-After 暂停，期间的话用模板；额度用完 / 未配置 / 认证失败 → 本页停用，之后都用模板。 */
+  var voice = { on: false, inflight: {}, n: 0, pausedUntil: 0, stopped: null, stats: { calls: 0, saig: 0, template: 0 } };
+  var VOICE_MAX = 2, VOICE_TIMEOUT_MS = 15000;
+  var VOICE_STOP = { QUOTA: 1, AUTH: 1, FORBIDDEN: 1, NOT_CONFIGURED: 1, DAILY_CAP: 1 };
+  hub.voice = voice;
+  function leaky(text) {
+    var P = window.TTPrivacy;
+    if (!P || !P.leaksFor) return false;
+    return window.TTWorld.CLASSMATES.some(function (c) { return P.leaksFor(c.id, text).length > 0; });
+  }
+  function voiceDone(p, r) {
+    if (!core) return;
+    var out = core.voiced(p.tid, p.id, r, Date.now());
+    if (!(out && out.ok)) return;
+    if (r && r.text) voice.stats.saig++; else voice.stats.template++;
+    hub.state = core.state; changed();
+  }
+  function voicePump() {
+    if (!voice.on || !core) return;
+    var list = core.pendingVoice().sort(function (a, b) { return a.id < b.id ? -1 : 1; });
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (voice.inflight[p.id]) continue;
+      var why = voice.stopped || (Date.now() < voice.pausedUntil ? 'RATE_LIMIT' : leaky(p.text) ? 'PRIVACY' : null);
+      if (why) { voiceDone(p, { why: why }); continue; }
+      if (voice.n >= VOICE_MAX) continue;
+      voiceRun(p);
+    }
+  }
+  function voiceRun(p) {
+    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, VOICE_TIMEOUT_MS);
+    voice.inflight[p.id] = true; voice.n++; voice.stats.calls++;
+    fetch('/api/ai/tt-say', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl ? ctrl.signal : undefined,
+      body: JSON.stringify({ text: p.text, type: p.type, persona: p.persona, body: p.body }) })
+      .then(function (r) {
+        var retry = Number(r.headers.get('retry-after')) || 0;
+        return r.json().catch(function () { return null; }).then(function (j) { return { j: j, retry: retry }; });
+      })
+      .then(function (x) {
+        var j = x.j;
+        if (j && j.ok && j.text) return { text: j.text, model: j.model };
+        var code = (j && j.error && j.error.code) || 'ERROR';
+        if (code === 'RATE_LIMIT' || code === 'RATE_LIMIT_IP' || code === 'LOCAL_BUSY') voice.pausedUntil = Date.now() + Math.max(5, x.retry || 30) * 1000;
+        if (VOICE_STOP[code] || (code === 'RATE_LIMIT_IP' && j.error.retryable === false)) voice.stopped = code;
+        hub.aiStatus = { path: '/api/ai/tt-say', ok: false, code: code, message: (j && j.error && j.error.message) || '模型暂不可用', at: Date.now() };
+        return { why: code };
+      }, function () { return { why: ctrl && ctrl.signal.aborted ? 'TIMEOUT' : 'NETWORK' }; })
+      .then(function (r) {
+        clearTimeout(timer);
+        delete voice.inflight[p.id]; voice.n--;
+        voiceDone(p, r);
+        voicePump();
+      });
+  }
+  function voiceOn(on, why) {
+    voice.on = !!on;
+    if (core) core.setVoice(voice.on, why);
+    if (voice.on) voicePump();
   }
 
   function post(url, body) {
@@ -65,7 +131,7 @@
     var now = Date.now(), res;
     if (c.op === 'publish') res = core.publish(c.owner, c.task, now);
     else if (c.op === 'peer') res = core.request(c.owner, c.req, now);
-    else if (c.op === 'simulate') res = c.as !== c.owner ? core.publish(c.as, c.task, now) : { ok: false, error: '不能模拟自己' };
+    else if (c.op === 'simulate') res = c.as !== c.owner ? core.publish(c.as, c.task, now, { sim: true }) : { ok: false, error: '不能模拟自己' };
     else if (c.op === 'answer') {
       var a = core.state.asks[c.ask];
       res = a && a.owner === c.owner ? core.answer(c.ask, c.answer, now, c.note) : { ok: false, error: '这不是你的决定' };
@@ -94,6 +160,7 @@
   TT.tick = function () {
     if (hub.mode !== 'local' || !core) return;
     if (core.tick(Date.now())) { hub.state = core.state; changed(); }
+    if (voice.on) voicePump();
   };
 
   function startLocal() {
@@ -161,14 +228,16 @@
     startLocal();
     if (why === 'timeout' || why === 'offline') revive();
     if (why === 'static') probeAi();
+    else voiceOn(false, 'NO_SERVER'); // 没有服务端也没有云函数：豚豚的话只能用模板（界面标「模板」）
   }
-  // 线上静态版（Netlify）：没有常驻服务端，但 /api/ai/* 由云函数提供 —— 探到已配置就让模型照常可用
+  // 线上静态版（Netlify）：没有常驻服务端，但 /api/ai/* 由云函数提供 —— 探到已配置就让模型照常可用，豚豚的话也由模型生成
   function probeAi() {
     fetch('/api/ai/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-      if (!(j && j.ok && j.configured)) return;
+      if (!(j && j.ok && j.configured)) { voiceOn(false, 'NOT_CONFIGURED'); return; }
       hub.ai = j; hub.aiDirect = true;
+      voiceOn(true);
       if (TT.render) TT.render();
-    }).catch(function () {});
+    }).catch(function () { voiceOn(false, 'NO_SERVER'); });
   }
 
   /* ---------- 账号（服务模式）----------
@@ -216,7 +285,7 @@
   };
   // 模型为什么没用上（界面在「规则模板」旁边说明原因）
   hub.aiWhyNot = function () {
-    if (hub.mode === 'local' && !hub.aiDirect) return hub.localWhy === 'file' || hub.localWhy === 'static' ? '单机模式没有服务端，接不了模型' : '暂时没连上服务端，连上后会自动切回';
+    if (hub.mode === 'local' && !hub.aiDirect) return hub.localWhy === 'file' ? '单机模式没有服务端，接不了模型' : hub.localWhy === 'static' ? '线上版的云函数没配置模型密钥（或没有云函数）' : '暂时没连上服务端，连上后会自动切回';
     if (!(hub.ai && hub.ai.configured)) return '服务端没配置模型密钥';
     var s = hub.aiStatus;
     if (s && !s.ok) return '模型这次没答上（' + String(s.message || s.code || '出错').slice(0, 24) + '）';

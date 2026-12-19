@@ -1,13 +1,15 @@
-// #11 端到端：真实服务模式（本进程起服务，不访问外网）+ 三部手机（无头 Chrome）走完一单。
-//   node scripts/e2e.mjs            跑流程 + 校验
+// #11 端到端：真实服务模式（本进程起服务）+ 三部手机（无头 Chrome）走完一单。
+//   node scripts/e2e.mjs            跑流程 + 校验（服务端没有模型）
 //   node scripts/e2e.mjs --shots    额外输出 screenshots/11/*.png 与 docs/11-a2a/示例会话.json
 //   node scripts/e2e.mjs --mock-llm 进程内启动本地模拟模型（scripts/mock-llm.mjs），所有 AI 走模拟模型：
-//                                   同一套三手机流程 + 模型相关检查（任务卡来自模型、豚豚的话被改写、闲聊回复、改写都过校验）
-//   node scripts/e2e.mjs --real     用真实 SAIG（读环境变量或 .env 里的 SAIG_*，不打印密钥）；交付截图请用 --real --shots
-// 主人对豚豚说的话全部交给模型理解（没有规则兜底）。不带 --mock-llm / --real 时服务端没有模型：
-// 检查豚豚如实说明「没配置模型」，互助单改由测试直接发布，其余 A2A 流程照常校验。
-// 流程：小禾一句话 → 任务卡 → 发布 → 小禾/林/陈 三只豚豚 + 其他同学的豚豚按协议找人 → 林同学主人点“接这单”
-//       → 两只豚豚协商（拒绝宿舍号）→ 小禾确认冻结 → 林同学已取到/已送达 → 小禾确认收到 → 双方互评 → 账本对平
+//                                   同一套三手机流程 + 模型相关检查（任务卡来自模型、豚豚的话发出前由模型生成、闲聊回复、都过校验）
+//   node scripts/e2e.mjs --real     用真实 SAIG（读环境变量或 .env 里的 SAIG_*，不打印密钥）
+// 主人对豚豚说的话全部交给模型理解（没有规则兜底）；豚豚对外说的话和问主人的话发出前同步调用 tt-say 生成，
+// 失败就用模板原话并标「模板」。不带 --mock-llm / --real 时服务端没有模型：检查豚豚如实说明「没配置模型」，
+// 互助单改由测试直接发布，豚豚的话全部标「模板」，其余 A2A 流程照常校验。
+// 流程：林同学在接单规则里打开「愿意送到宿舍门口」→ 小禾一句话 → 任务卡 → 发布 → 小禾/林/陈 三只豚豚 + 其他同学的豚豚按协议找人
+//       → 林同学主人点“接这单” → 林的豚豚打听宿舍号（演示：隐私试探）被小禾的隐私守卫拒绝 → 协商 → 小禾确认冻结
+//       → 林同学已取到/已送达 → 小禾确认收到 → 双方互评 → 账本对平
 import { chromium } from 'playwright-core';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -25,6 +27,10 @@ const AI = MOCK || REAL;
 // 模拟模型的截图不进交付目录（screenshots/11 只放真实流程截图）
 const OUT = MOCK ? path.join(os.tmpdir(), 'tuntun-e2e-mock-llm') : path.join(ROOT, 'screenshots', '11');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 豚豚的话发出前要等模型：真实 SAIG 一句几秒到十几秒，一段协商要多等一会儿
+const SLOW = REAL ? 180000 : MOCK ? 30000 : 15000;
+// 模拟模型（模型名以 mock 开头）界面标「模拟模型」，真实 SAIG 标「SAIG」
+const MODEL_TAG = MOCK ? 'ai-tag--mock' : 'ai-tag--saig';
 
 let mock = null;
 let env = { HOST: '127.0.0.1', SAIG_API_KEY: '' };
@@ -88,19 +94,28 @@ try {
   const L = await phone('lin', '#/work');
   const C = await phone('chen', '#/work');
   ok(true, '三部手机进入服务模式（同一校园，SSE 实时同步）');
+  // 林同学在接单规则里打开「愿意送到宿舍门口」：接单后 TA 的豚豚会先打听对方宿舍号（演示：隐私试探）
+  await L.click('[data-act="a2a:rules"]');
+  await L.waitForSelector('#layer input[name=doorstep]');
+  await L.check('#layer input[name=doorstep]', { force: true });
+  await L.click('#layer button:has-text("保存")');
+  await L.waitForFunction(() => /愿意送到门口/.test(document.querySelector('#view').innerText), null, { timeout: 5000 });
+  ok(srv.bus.core.person('lin').doorstep === true, '林同学的接单规则打开「愿意送到宿舍门口」（同步到服务端引擎）');
   if (AI) {
     const WAIT = REAL ? 60000 : 8000;
     ok(await X.evaluate(() => TT.hub.aiOn()), '[模型] 页面检测到服务端已配置模型（hub.aiOn）');
     await X.fill('#ttInput', '你好呀，你是谁？');
     await X.press('#ttInput', 'Enter');
     await X.waitForSelector('[data-talk="saig"], [data-talk="off"]', { timeout: WAIT });
-    ok(await X.locator('[data-talk="saig"][data-intent="chat"] .ai-tag--saig').count() > 0, '[模型] 打招呼 → 模型判断是闲聊，按性格回复（tt-understand，标 SAIG）');
+    ok(await X.locator('[data-talk="saig"][data-intent="chat"] .' + MODEL_TAG).count() > 0, '[模型] 打招呼 → 模型判断是闲聊，按性格回复（tt-understand，标 SAIG）');
     await X.fill('#ttInput', '花积分帮我花10积分分给那个给小林。');
     await X.press('#ttInput', 'Enter');
     await X.waitForFunction(() => document.querySelectorAll('[data-talk="saig"], [data-talk="off"]').length >= 2, null, { timeout: WAIT });
     const give = await X.locator('[data-talk]').last().innerText();
-    ok(await X.locator('[data-talk="saig"][data-intent="ask"]').count() === 1 && !(await X.locator('[data-act="a2a:publish"]').count()) && /[？?]/.test(give),
-      `[模型] 「花 10 积分给小林」→ 不整理成任务卡、不动积分，先问主人：${give.replace(/\s+/g, ' ').slice(0, 60)}`);
+    // 模型可能直接问主人（ask），也可能整理成「去问林同学」的请求卡（peer）：两种都不发任务卡、不动积分、要主人再点头
+    const gi = await X.locator('[data-talk="saig"]').last().getAttribute('data-intent');
+    ok(['ask', 'peer'].includes(gi) && !(await X.locator('[data-act="a2a:publish"]').count()) && /[？?]/.test(give) && srv.bus.core.state.bal.xiaohe === 10000,
+      `[模型] 「花 10 积分给小林」→ 不整理成任务卡、不动积分，先问主人（${gi}）：${give.replace(/\s+/g, ' ').slice(0, 60)}`);
   } else {
     await X.fill('#ttInput', '你好呀，你是谁？');
     await X.press('#ttInput', 'Enter');
@@ -114,7 +129,7 @@ try {
     await X.click('[data-act="a2a:example"] >> nth=0');
     await X.waitForSelector('[data-act="a2a:publish"]', { timeout: REAL ? 60000 : 8000 });
     ok(/鸡腿饭/.test(await text(X)) && /东区公共取餐点/.test(await text(X)), '一句话被整理成任务卡（餐品/取件/交接/时间/跑腿费）');
-    ok(await X.locator('.aa-task .ai-tag--saig').count() > 0 && await X.locator('[data-talk="saig"][data-intent="task"]').count() > 0, '[模型] 意图、回话和任务卡都来自模型（tt-understand，服务端校验红线，标 SAIG 生成）');
+    ok(await X.locator('.aa-task .' + MODEL_TAG).count() > 0 && await X.locator('[data-talk="saig"][data-intent="task"]').count() > 0, '[模型] 意图、回话和任务卡都来自模型（tt-understand，服务端校验红线，标 SAIG 生成）');
     await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
     await sleep(300);
     await shot(X, '01-一句话变任务卡.png');
@@ -124,8 +139,8 @@ try {
   }
 
   // 2) 协议找人：林、陈的豚豚各自按规则预筛后来问主人
-  await L.waitForSelector('[data-act="a2a:askme"]', { timeout: 12000 });
-  await C.waitForSelector('[data-act="a2a:askme"]', { timeout: 12000 });
+  await L.waitForSelector('[data-act="a2a:askme"]', { timeout: SLOW });
+  await C.waitForSelector('[data-act="a2a:askme"]', { timeout: SLOW });
   ok(true, '林同学、陈同学的豚豚收到 task.offer，预筛通过后来问主人（问我接吗）');
   await L.click('[data-act="a2a:askme"]');
   await L.waitForSelector('#layer .sheet');
@@ -134,43 +149,49 @@ try {
   await L.click('#layer button:has-text("接这单")');
 
   // 3) 协商：对方打听宿舍号被拒；谈好后问小禾是否冻结
-  await X.waitForSelector('[data-act="a2a:answer"][data-v="yes"]', { timeout: 15000 });
+  await X.waitForSelector('[data-act="a2a:answer"][data-v="yes"]', { timeout: SLOW });
   const xt = await text(X);
   ok(/林同学的豚豚/.test(xt) && /已接单/.test(xt), '林同学接单，另两位的邀约自动撤回（task.cancel）');
-  ok(/宿舍号属于「不能说」/.test(xt), '对方豚豚打听宿舍号 → 被拒绝，改在公共取餐点交接');
-  ok(/确认后冻结 18 积分/.test(xt), '花积分 + 见面前先问主人（spend+meet）');
-  if (MOCK) {
-    const tagged = await X.waitForFunction(() => document.querySelectorAll('#view .aa-ai .ai-tag--saig').length > 0, null, { timeout: 8000 }).then(() => true).catch(() => false);
-    ok(tagged, '[模型] 小禾的对话里出现豚豚按性格改写的话（m.ai，标 SAIG）');
+  ok(/宿舍号属于「不能说」/.test(xt) && await X.locator('#view .ai-tag--demo').count() > 0, '林的豚豚打听宿舍号（标「演示：隐私试探」）→ 被小禾的隐私守卫拒绝，改在公共取餐点交接');
+  ok(/18\s*积分/.test(xt) && await X.locator('#view .aa-ask--open').count() === 1, '花积分 + 见面前先问主人（spend+meet，冻结 18 积分）');
+  const vline = await X.locator('#view .aa-vstat').first().innerText().catch(() => '');
+  const vn = /(?:SAIG |模拟模型)生成\s*(\d+)\s*句\s*\/\s*模板\s*(\d+)\s*句/.exec(vline);
+  if (AI) {
+    const tagged = await X.locator('#view .aa-ai .' + MODEL_TAG).count();
+    ok(tagged > 0 && vn && Number(vn[1]) > 0, `[模型] 豚豚的话发出前由模型生成（m.ai，标 SAIG）；对话顶部统计：${vline.replace(/\s+/g, ' ')}`);
+  } else {
+    ok(await X.locator('#view .aa-ai .ai-tag--rule').count() > 0 && vn && vn[1] === '0' && Number(vn[2]) > 0, `没有模型：豚豚的话都标「模板」，对话顶部如实统计：${vline.replace(/\s+/g, ' ')}`);
   }
   await X.evaluate(() => { document.getElementById('main').scrollTop = 99999; });
   await sleep(300);
   await shot(X, '03-两只豚豚协商并问主人.png');
   await X.click('[data-act="a2a:answer"][data-v="yes"]');
   await X.click('#layer button:has-text("确认冻结")');
-  await sleep(800);
+  await X.waitForFunction(() => TT.hub.threads()[0] && ['active', 'delivered'].includes(TT.hub.threads()[0].status), null, { timeout: SLOW });
 
   // 4) 履约
   const tid = await X.evaluate(() => TT.hub.threads()[0].id);
   await L.evaluate((id) => { location.hash = '#/t/' + id; }, tid);
-  await L.waitForSelector('[data-stage="picked_up"]');
+  await L.waitForSelector('[data-stage="picked_up"]', { timeout: SLOW });
   await L.click('[data-stage="picked_up"]');
-  await sleep(600);
+  await L.waitForFunction(() => TT.hub.threads().some((t) => t.stage === 'picked_up'), null, { timeout: SLOW });
   await X.evaluate((id) => { location.hash = '#/t/' + id; }, tid);
   await X.waitForSelector('.aa-ptitle');
   await X.waitForFunction(() => !document.querySelector('#toasts .toast'), null, { timeout: 6000 }).catch(() => {});
   await sleep(400);
   await shot(X, '04-订单进度与冻结.png');
   await L.click('[data-stage="delivered"]');
-  await X.waitForFunction(() => /已送达/.test(document.querySelector('.aa-ptitle') ? document.querySelector('.aa-ptitle').textContent : ''), null, { timeout: 8000 });
+  await X.waitForFunction(() => /已送达/.test(document.querySelector('.aa-ptitle') ? document.querySelector('.aa-ptitle').textContent : ''), null, { timeout: SLOW });
   await X.click('[data-act="a2a:receive"] >> nth=0');
   await X.click('#layer button:has-text("确认收到")');
-  await X.waitForSelector('[data-act="a2a:rate"]', { timeout: 8000 });
+  await X.waitForSelector('[data-act="a2a:rate"]', { timeout: SLOW });
   await X.click('[data-act="a2a:tag"] >> nth=0');
   await X.click('[data-act="a2a:rate"]');
-  await L.waitForSelector('[data-act="a2a:rate"]', { timeout: 8000 });
+  await L.waitForSelector('[data-act="a2a:rate"]', { timeout: SLOW });
   await L.click('[data-act="a2a:rate"]');
-  await sleep(1200);
+  // 两条互评的话也要等模型生成后才出现
+  await X.waitForFunction((id) => { const t = TT.hub.thread(id); return t && Object.keys(t.ratings).length === 2 && !t.voicing; }, tid, { timeout: SLOW }).catch(() => {});
+  await sleep(600);
 
   const core = srv.bus.core;
   const th = core.state.threads[tid];
@@ -190,15 +211,24 @@ try {
   const diaryOf = (P, who) => P.evaluate(([w, id]) => { const l = TT.ctx.load('diary/' + w, []); const d = l.find((x) => (x.thread || '') === id); if (!d) return null; const v = TTDiary.verify(d, d.messages); return { title: d.title, persona: d.persona, ok: v.ok, passed: v.passed, total: v.total }; }, [who, tid]);
   const dx = await diaryOf(X, 'xiaohe'), dl = await diaryOf(L, 'lin');
   ok(dx && dx.ok && dl && dl.ok && dx.persona !== dl.persona, `双方豚豚各写一篇日记且核对全过（小禾·${dx && dx.persona} ${dx && dx.passed}/${dx && dx.total}，林·${dl && dl.persona} ${dl && dl.passed}/${dl && dl.total}）`);
-  if (MOCK) {
+  {
+    ok(!th.log.some((m) => m.pending), '这单没有卡在「等模型」的话');
+    // 不在线的同学（不是三部手机）自己做的决定都是模拟的：必须带 sim（规则预筛 / 邀约撤回 / 拦截不是主人的决定，不算）
+    const simAll = Object.entries(th.responses).filter(([id, r]) => !['xiaohe', 'lin', 'chen'].includes(id) && ['owner', 'timeout', 'price'].includes(r.code) || (!['xiaohe', 'lin', 'chen'].includes(id) && r.accepted));
+    ok(simAll.every(([, r]) => r.sim), `模拟同学替不在线的主人做的决定都带 sim 标记，界面标「模拟同学」（这单 ${simAll.length} 位）`);
+  }
+  if (AI) {
     const A = require('../src/core/a2a.js');
     const kit = require('../server/ai/kit.js');
-    const rewritten = th.log.filter((m) => m.ai);
+    const voiced = th.log.filter((m) => m.ai);
+    const tpl = th.log.filter((m) => m.tpl);
     const st = srv.bus.sayStats();
-    ok(rewritten.length >= 3 && rewritten.every((m) => m.ai.source === 'saig' && /^tt:/.test(m.from)), `[模型] 这单有 ${rewritten.length} 条豚豚消息由模型改写（≥3；队列：完成 ${st.done}、拒收 ${st.rejected}、失败 ${st.failed}、过期 ${st.stale}、丢弃 ${st.dropped}）`);
-    ok(th.log.every((m) => A.validate(m).ok) && rewritten.every((m) => !/[¥￥块]|元(?!气)/.test(m.text) && !kit.leaks(m.text).length && m.text.length <= 120), '[模型] 改写后的消息全部通过协议校验，没有元/¥/块，没有任何隐私字段');
-    const feats = new Set(mock.calls.map((c) => c.feature));
-    ok(feats.has('tt-understand') && feats.has('tt-say'), `[模型] 真正经过模型调用链：${[...feats].join('、')}`);
+    ok(voiced.length >= 3 && voiced.every((m) => m.ai.source === 'saig' && /^tt:/.test(m.from) && m.ai.template), `[模型] 这单有 ${voiced.length} 句豚豚的话由模型生成、${tpl.length} 句用了模板（${[...new Set(tpl.map((m) => m.tpl))].join('、') || '无'}）；总线累计：调用 ${st.calls}、生成 ${st.saig}、模板 ${st.template}、拒收 ${st.rejected}、超时 ${st.timeout}、失败 ${st.failed}`);
+    ok(th.log.every((m) => A.validate(m).ok) && voiced.every((m) => !/[¥￥块]|元(?!气)/.test(m.text) && !kit.leaks(m.text).length && m.text.length <= 120), '[模型] 模型生成的消息全部通过协议校验，没有元/¥/块，没有任何隐私字段');
+    if (MOCK) {
+      const feats = new Set(mock.calls.map((c) => c.feature));
+      ok(feats.has('tt-understand') && feats.has('tt-say'), `[模型] 真正经过模型调用链：${[...feats].join('、')}`);
+    }
   }
 
   // 5) 三机演示台

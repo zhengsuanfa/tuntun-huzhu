@@ -45,9 +45,15 @@
     return '<img src="assets/img/' + name + '.png" width="' + w + '" height="' + h + '" alt="" style="width:' + w + 'px;height:' + h + 'px;' + (style || '') + '">';
   }
   function icon(n, cls) { return I.icon(n, cls); }
-  // 模型来源标注：source 以 'saig' 开头 → 「SAIG 生成」，否则「规则模板」；title 里带模型名
+  // 模型来源标注：source 以 'saig' 开头 → 「SAIG 生成」，否则「规则模板」；title 里带模型名。
+  // 本地联调（npm run dev:mock）时模型名以 mock 开头：那不是真实 SAIG，一律标「模拟模型」
+  function isMockModel(s) {
+    var h = window.TT && window.TT.hub, m = (h && h.ai && h.ai.model) || '';
+    return /^saig:mock/i.test(s) || /^mock/i.test(m);
+  }
   function aiTag(source, label) {
     var s = String(source || '');
+    if (s.indexOf('saig') === 0 && isMockModel(s)) return '<span class="ai-tag ai-tag--mock" title="本地模拟模型（npm run dev:mock），不是真实 SAIG">模拟模型</span>';
     if (s.indexOf('saig') === 0) return '<span class="ai-tag ai-tag--saig" title="' + esc(s.replace(/^saig:?/, '') || 'SAIG') + '">' + (label || 'SAIG 生成') + '</span>';
     return '<span class="ai-tag ai-tag--rule">' + (label || '规则模板') + '</span>';
   }

@@ -15,7 +15,7 @@
  *   POST /api/admin/escrow/resolve                   #13 争议裁决 {orderId, decision:'refund'|'release', reason}
  *   GET  /api/admin/risk                             #14 刷分识别线索 + 信用分排行
  *   GET  /api/admin/safety                           #12 防骚扰拦截、拒答记录
- *   GET  /api/admin/ai                               SAIG 配置（不含密钥）、限流器、后台改写队列、最近调用
+ *   GET  /api/admin/ai                               SAIG 配置（不含密钥）、限流器、豚豚说话（发出前生成）统计、最近调用
  *   GET  /api/admin/audit?limit=&actor=&action=      审计日志
  *   GET  /api/admin/system                           数据库（表、行数、大小、迁移）、运行参数
  *   POST /api/admin/system/settings                  {simulate: boolean}（离线的虚构同学是否自动决定）

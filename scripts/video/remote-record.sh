@@ -9,9 +9,9 @@
 #   1. rsync 整个项目（含 .git、node_modules、.env，不打印内容）到远端 ~/video-remote/<父目录指纹>/<项目名>/
 #   2. 在远端项目根目录运行 node <脚本> [参数…]；远端有自己的录制位排队（同时最多 3 个）
 #   3. 把这次运行期间远端新写出的文件（成片、字幕、讲稿等，含项目外的 ../提交视频/）拉回本机对应位置
-# 远端主机：环境变量 VIDEO_REMOTE（默认 qidu@100.69.174.42）。需要已配好免密 ssh。
+# 远端主机：环境变量 VIDEO_REMOTE（必填，形如 user@host）。需要已配好免密 ssh。
 set -euo pipefail
-HOST="${VIDEO_REMOTE:-qidu@100.69.174.42}"
+HOST="${VIDEO_REMOTE:?请设置 VIDEO_REMOTE=user@host（远端录屏主机）}"
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 NAME="$(basename "$ROOT")"
 PARENT="$(dirname "$ROOT")"

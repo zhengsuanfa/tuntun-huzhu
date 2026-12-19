@@ -86,7 +86,8 @@ function numbersSubset(out, allowed) {
   return numbers(out).every((n) => ok.has(n));
 }
 
-const meta = (out) => ({ source: 'saig', model: out.model, requestId: out.requestId });
+// mock：本地联调（npm run dev:mock）的模拟模型，模型名以 mock 开头。来源仍记 saig（走的是同一条接口），界面据此标「模拟模型」
+const meta = (out) => Object.assign({ source: 'saig', model: out.model, requestId: out.requestId }, /^mock/i.test(String(out.model || '')) ? { mock: true } : {});
 
 module.exports = {
   W, Priv, AIError, marker, system, PERSONA_STYLE, PERSONA_NAME, RED_LINES,

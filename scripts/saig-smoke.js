@@ -102,7 +102,7 @@ async function main() {
   if (!cfg.apiKey) {
     console.error('缺少 SAIG_API_KEY：无法进行真实联调。');
     console.error('请先执行（不会显示密钥）：');
-    console.error('  set +x; SAIG_API_KEY="$(security find-generic-password -a qidu -s SAIG-2026-Claude-Code -w)" && export SAIG_API_KEY');
+    console.error('  set +x; SAIG_API_KEY="$(security find-generic-password -s "$SAIG_KEYCHAIN_SERVICE" -w)" && export SAIG_API_KEY   # 钥匙串条目名放在 SAIG_KEYCHAIN_SERVICE');
     console.error('或在 .env 中填写 SAIG_API_KEY=...，然后重新运行 npm run smoke:saig');
     process.exit(2);
   }

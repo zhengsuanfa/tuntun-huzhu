@@ -901,7 +901,7 @@
     var o = {}, k;
     for (k in d) if (Object.prototype.hasOwnProperty.call(d, k)) o[k] = d[k];
     o.title = t.title; o.mood = t.mood; o.paragraphs = (t.paragraphs || []).slice(); o.highlights = (t.highlights || []).slice();
-    o.source = source || t.source || 'saig';
+    o.source = source || t.source || 'rule'; // 没说明来源就当作规则 / 模板写的，不冒充模型（调用方用模型写的会显式传 'saig'）
     if (t.at) o.aiAt = t.at;
     if (t.check) o.aiCheck = t.check;
     return o;

@@ -1,5 +1,5 @@
 'use strict';
-// #11 豚豚 A2A · 真实模型接入：后台按性格改写（tt-say）、校验与回落、让位与限流、调试接口、带图任务卡
+// #11 豚豚 A2A · 真实模型接入：豚豚说的话发出前同步交给模型（tt-say）、校验与回落（标「模板」）、共享限流、调试接口、带图任务卡
 // 全部用模拟上游（createServer 传入 env 时不读 .env，不访问网络）
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -121,9 +121,9 @@ test('引擎模板本身干净，并能原样通过改写校验（校验不会�
   }
 });
 
-/* ---------------- 后台改写：成功路径 ---------------- */
+/* ---------------- 同步生成：成功路径 ---------------- */
 
-test('总线改写：在线主人看得到的豚豚消息换成模型的话并标 m.ai；body / owner_ok / 账本不变；上游请求不含任何同学隐私', async (t) => {
+test('总线同步生成：在线主人看得到的豚豚消息发出前由模型生成并标 m.ai；body / owner_ok / 账本不变；上游请求不含任何同学隐私', async (t) => {
   const s = await start({ reply: (b) => (featureOf(b) === 'tt-say' ? lively(b) : completion('好的')) });
   t.after(s.close);
   const snap = snapshot(s.bus);
@@ -143,11 +143,12 @@ test('总线改写：在线主人看得到的豚豚消息换成模型的话并�
   const dorm = W.get('xiaohe').private.dorm;
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'act', owner: 'xiaohe', tid, action: 'dispute', data: { reason: '是不是放到' + dorm + '了' } })).json.ok, true);
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'act', owner: 'xiaohe', tid, action: 'resolve', data: { result: 'release' } })).json.ok, true);
-  await waitFor(() => s.bus.sayStats().backlog === 0 && s.bus.sayStats().inflight === 0, 4000);
+  await waitFor(() => s.bus.sayStats().waiting === 0 && s.bus.sayStats().inflight === 0, 4000);
 
   const log = th().log;
   const rewritten = log.filter((m) => m.ai);
-  assert.ok(rewritten.length >= 3, `至少 3 条被改写（实际 ${rewritten.length}）`);
+  assert.ok(rewritten.length >= 3, `至少 3 条由模型生成（实际 ${rewritten.length}）`);
+  assert.ok(!log.some((m) => m.pending), '没有卡在等待中的话');
   for (const m of log) {
     const o = snap.get(m.id);
     assert.ok(o, '每条消息都被快照到');
@@ -155,15 +156,17 @@ test('总线改写：在线主人看得到的豚豚消息换成模型的话并�
     assert.equal(JSON.stringify(m.owner_ok), o.owner_ok, `${m.id} owner_ok 不变`);
     assert.equal(A.validate(m).ok, true, `${m.id} 仍是合法协议消息`);
     if (m.ai) {
-      assert.deepEqual(m.ai, { source: 'saig', model: 'qwen4-max' });
+      assert.deepEqual(m.ai, { source: 'saig', model: 'qwen4-max', template: o.text }, '记下模板原话（事实骨架）');
       assert.match(m.from, /^tt:/, '只改写豚豚说的话');
       assert.equal(m.text, '好嘞！' + o.text.replace(/。/g, '！'));
       assert.ok(A.visibleLog({ log: [m], requester: th().requester, provider: th().provider, asked: th().asked }, 'xiaohe').length, '只改写在线主人看得到的消息');
     } else assert.equal(m.text, o.text, `${m.id} 未改写的保持模板`);
   }
-  assert.ok(!log.some((m) => m.ai && ['owner.reply', 'rating.submit', 'guard.block'].includes(m.type)));
+  assert.ok(!log.some((m) => m.ai && ['owner.reply', 'guard.block'].includes(m.type)));
+  assert.ok(log.some((m) => m.ai && m.type === 'owner.ask'), '问主人的话也由模型生成');
   const disp = log.find((m) => m.type === 'order.close' && m.body.result === 'disputed');
   assert.ok(disp && !disp.ai && disp.text.includes(dorm), '含宿舍号的消息保持原样、不经模型');
+  assert.equal(disp.tpl, 'PRIVACY', '标明用了模板的原因');
   // 账本：冻结额 = 放款额，对平
   const led = s.bus.core.state.ledger.filter((e) => e.tid === tid);
   assert.deepEqual(led.map((e) => e.kind), ['freeze', 'release']);
@@ -183,7 +186,11 @@ test('总线改写：在线主人看得到的豚豚消息换成模型的话并�
   // 健康检查带出改写统计（不含密钥）
   const h = await (await fetch(s.base + '/api/a2a/health')).json();
   assert.equal(h.ttSay.enabled, true);
-  assert.ok(h.ttSay.done >= 3);
+  assert.equal(h.ttSay.mode, 'sync');
+  assert.ok(h.ttSay.saig >= 3);
+  // 界面统计：SAIG 生成 N 句 / 模板 M 句
+  const vs = A.voiceStats(A.visibleLog(th(), 'xiaohe'));
+  assert.ok(vs.saig >= 3 && vs.tpl >= 1, JSON.stringify(vs));
 });
 
 test('只改写在线真人看得到的消息：没人在线时不调用模型', async (t) => {
@@ -211,6 +218,7 @@ test('模型改写不合格（编造数字、写元、泄露宿舍号）→ 全�
     assert.equal(m.ai, undefined);
     assert.equal(m.text, snap.get(m.id).text);
   }
+  assert.ok(allMsgs(s.bus).filter((m) => m.tpl === 'BAD_OUTPUT').length >= 3, '被拒收的话标「模板」并写明原因');
 });
 
 test('未配置密钥：总线不改写，模板照常；调试接口与豚豚理解接口 503', async (t) => {
@@ -221,7 +229,9 @@ test('未配置密钥：总线不改写，模板照常；调试接口与豚豚�
   assert.ok(await waitFor(() => allMsgs(s.bus).length > 6, 4000), '找人流程照常进行');
   await sleep(200);
   assert.equal(s.calls.length, 0);
-  assert.ok(!allMsgs(s.bus).some((m) => m.ai));
+  assert.ok(!allMsgs(s.bus).some((m) => m.ai || m.pending), '不生成、也不等待');
+  const vs = A.voiceStats(A.visibleLog(Object.values(s.bus.core.state.threads)[0], 'xiaohe'));
+  assert.ok(vs.saig === 0 && vs.tpl > 0, '全部计为模板');
   const h = await (await fetch(s.base + '/api/a2a/health')).json();
   assert.equal(h.ttSay.enabled, false);
   const r = await post(s.base, '/api/ai/tt-say', { text: '已经送到东区公共取餐点啦。', persona: 'lively' });
@@ -231,14 +241,16 @@ test('未配置密钥：总线不改写，模板照常；调试接口与豚豚�
   assert.equal(r2.status, 503);
 });
 
-/* ---------------- 让位与限流 ---------------- */
+/* ---------------- 共享限流、顺序与时钟暂停 ---------------- */
 
-test('共享限流器有主人自己的请求在跑 → 后台改写让位，空闲后再改写（同时最多 1 条）', async (t) => {
+test('豚豚的话走共享限流器：主人自己的请求占满并发时排队等，这单的时钟暂停、对话不乱序；放行后按顺序发出', async (t) => {
   let open;
   const gate = new Promise((r) => { open = r; });
   let inflight = 0;
   let peak = 0;
   const s = await start({
+    env: Object.assign({}, ENV, { SAIG_MAX_CONCURRENCY: '1' }),
+    say: { timeoutMs: 5000 },
     reply: async (b) => {
       if (featureOf(b) === 'tt-understand') { await gate; return completion(JSON.stringify({ intent: 'task', reply: '整理好啦，你看看？', task: { kind: '带饭', title: '晚饭代带', item: '面', pickup: 'canteen1', dropoff: 'east_pickup', deadlineMin: 60, fee: 3, budget: 0 }, guessed: [] })); }
       inflight++; peak = Math.max(peak, inflight);
@@ -249,35 +261,50 @@ test('共享限流器有主人自己的请求在跑 → 后台改写让位，空
   });
   t.after(s.close);
   await s.online('xiaohe');
-  const card = post(s.base, '/api/ai/tt-understand', { text: '帮我带碗面', owner: 'xiaohe' }); // 主人自己的请求占着限流器
+  const card = post(s.base, '/api/ai/tt-understand', { text: '帮我带碗面', owner: 'xiaohe' }); // 主人自己的请求占着唯一的并发
   await waitFor(() => s.client.limiter.stats().active === 1, 2000);
-  await publish(s);
-  await sleep(700);
-  assert.equal(s.sayCalls().length, 0, '限流器不空闲时不发起后台改写');
-  assert.ok(s.bus.sayStats().yielded > 0);
-  assert.ok(s.bus.sayStats().backlog > 0);
+  const tid = (await publish(s)).json.tid;
+  const th = () => s.bus.core.state.threads[tid];
+  assert.ok(await waitFor(() => th().log.some((m) => m.pending), 3000), '话还在等模型');
+  await sleep(300);
+  assert.equal(s.sayCalls().length, 0, '并发被占满时豚豚的话在限流器里排队');
+  assert.ok(!th().log.some((m) => m.type === 'task.accept' || m.type === 'task.decline'), '这单的时钟暂停：邀约没发出去，对方豚豚不会先回复');
+  const seen = A.visibleLog(th(), 'xiaohe');
+  assert.ok(!seen.some((m) => m.pending), '还在等的话不显示');
   open();
   assert.equal((await card).json.ok, true);
-  assert.ok(await waitFor(() => allMsgs(s.bus).some((m) => m.ai), 4000), '空闲后照常改写仍新鲜的消息');
-  await waitFor(() => s.bus.sayStats().backlog === 0, 4000);
-  assert.equal(peak, 1, '后台改写同时最多 1 条');
+  assert.ok(await waitFor(() => th().log.some((m) => m.ai && m.type === 'task.offer'), 4000), '放行后照常生成');
+  assert.ok(await waitFor(() => th().log.some((m) => m.type === 'task.accept'), 6000), '对话继续往下走');
+  // 时钟暂停：每位同学的回复都晚于发给 TA 的邀约真正发出（voiced）的时间
+  for (const off of th().log.filter((m) => m.type === 'task.offer' && m.ai)) {
+    const back = th().log.find((m) => m.from === off.to && /^task\.(accept|decline)$/.test(m.type));
+    if (back) assert.ok(back.id > off.id);
+  }
+  assert.equal(peak, 1, '并发上限 1 时同时最多 1 句');
 });
 
-test('429 限流 → 暂停全部后台改写（30 秒），同一条消息不重试，上游只被调用一次', async (t) => {
+test('429 → 这句用模板并标原因，30 秒内其余的话也直接用模板、不再调用模型；对话照常往下走', async (t) => {
   const s = await start({ reply: () => httpError(429, 'Too many requests, please retry later') });
   t.after(s.close);
   await s.online('xiaohe');
   await publish(s);
+  assert.ok(await waitFor(() => s.bus.sayStats().paused, 3000));
+  await sleep(100);
+  const n = s.sayCalls().length;
+  assert.ok(n >= 1 && n <= 2, '最多同时在途的那几句调用过（并发上限 2）');
   await publish(s, 'xiaohe', 1);
   await sleep(1200);
-  assert.equal(s.sayCalls().length, 1);
+  assert.equal(s.sayCalls().length, n, '暂停期间不再调用模型');
   const st = s.bus.sayStats();
   assert.equal(st.paused, true);
-  assert.equal(st.failed, 1);
-  assert.ok(!allMsgs(s.bus).some((m) => m.ai));
+  assert.equal(st.failed, n);
+  assert.ok(st.skipped >= 1);
+  assert.ok(!allMsgs(s.bus).some((m) => m.ai || m.pending));
+  assert.ok(allMsgs(s.bus).some((m) => m.tpl === 'RATE_LIMIT'));
+  assert.ok(allMsgs(s.bus).some((m) => m.type === 'task.accept' || m.type === 'task.decline'), '没有卡住');
 });
 
-test('额度用尽 / 认证失败 → 停用后台改写到服务重启', async () => {
+test('额度用尽 / 认证失败 → 停用到服务重启，之后的话全部用模板', async () => {
   for (const [status, msg, code] of [[429, '额度已用尽，请联系管理员', 'QUOTA'], [401, 'invalid api key', 'AUTH']]) {
     const s = await start({ reply: () => httpError(status, msg) });
     try {
@@ -285,45 +312,35 @@ test('额度用尽 / 认证失败 → 停用后台改写到服务重启', async 
       await publish(s);
       await waitFor(() => s.bus.sayStats().stopped, 3000);
       assert.equal(s.bus.sayStats().stopped, code);
+      await sleep(100);
+      const n = s.sayCalls().length;
+      assert.ok(n >= 1 && n <= 2, '只有停用前已在途的那几句调用过（并发上限 2）');
       await publish(s, 'xiaohe', 1);
       await sleep(500);
-      assert.equal(s.sayCalls().length, 1, code + '：之后不再调用模型');
+      assert.equal(s.sayCalls().length, n, code + '：之后不再调用模型');
+      assert.ok(allMsgs(s.bus).some((m) => m.tpl === code));
+      assert.ok(!allMsgs(s.bus).some((m) => m.pending));
     } finally {
       await s.close();
     }
   }
 });
 
-test('积压超过 8 条丢最旧的；过了时限还没轮到的放弃；单次超时只算失败、不重试', async (t) => {
-  const s = await start({ reply: async (b) => { await sleep(150); return lively(b); }, say: { maxAgeMs: 600 } });
-  t.after(s.close);
-  await s.online('xiaohe');
-  let peak = 0;
-  const off = s.bus.core.on(() => { peak = Math.max(peak, s.bus.sayStats().backlog); });
-  await Promise.all([publish(s, 'xiaohe', 0), publish(s, 'xiaohe', 1), publish(s, 'xiaohe', 2)]);
-  assert.ok(await waitFor(() => s.bus.sayStats().queued >= 12, 4000), '三张单的找人消息进入改写队列');
-  await waitFor(() => s.bus.sayStats().backlog === 0 && s.bus.sayStats().inflight === 0, 6000);
-  off();
-  const st = s.bus.sayStats();
-  assert.ok(peak <= 8, `积压最多 8 条（峰值 ${peak}）`);
-  assert.ok(st.dropped > 0, '超过 8 条时丢弃最旧的 ' + JSON.stringify(st));
-  assert.ok(st.stale > 0, '过期的不再改写');
-  assert.ok(st.done > 0);
-  assert.equal(s.sayCalls().length, st.calls);
-  assert.equal(st.calls, st.done + st.unchanged + st.rejected + st.failed + st.inflight, '每条消息最多调用一次');
-
-  // 超时：上游一直不回 → TIMEOUT，保留模板，不重试
+test('单句超时 → 用模板（标 TIMEOUT），同一句不重试；三张单同时进行也按顺序发完、不会卡住', async (t) => {
   const h = await start({ reply: (b, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(init.signal.reason))), say: { timeoutMs: 80 } });
   t.after(h.close);
   await h.online('xiaohe');
-  await publish(h);
-  await waitFor(() => h.bus.sayStats().failed >= 2, 4000);
-  assert.ok(h.bus.sayStats().failed >= 2);
+  await Promise.all([publish(h, 'xiaohe', 0), publish(h, 'xiaohe', 1), publish(h, 'xiaohe', 2)]);
+  await waitFor(() => h.bus.sayStats().timeout >= 6, 6000);
+  const st = h.bus.sayStats();
+  assert.ok(st.timeout >= 6, JSON.stringify(st));
   const texts = h.sayCalls().map((b) => sayInput(b).text);
   const ids = new Set();
-  for (const m of allMsgs(h.bus)) if (texts.includes(m.text)) ids.add(m.id);
-  assert.ok(ids.size >= texts.length - 1, '每次调用对应不同的消息（同一条不重试）');
+  for (const m of allMsgs(h.bus)) if (m.tpl === 'TIMEOUT') ids.add(m.id);
+  assert.ok(ids.size >= texts.length - st.inflight, '每次调用对应不同的消息（同一句不重试）');
   assert.ok(!allMsgs(h.bus).some((m) => m.ai));
+  assert.equal(st.maxInflight, 2);
+  Object.values(h.bus.core.state.threads).forEach((th) => assert.ok(th.round >= 1));
 });
 
 /* ---------------- 调试接口与带图任务卡 ---------------- */

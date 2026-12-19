@@ -83,6 +83,7 @@
 .ml-reply__t { flex: 1; min-width: 0; padding-top: 1px; color: var(--ink-2); }
 .ml-reply--ok .ml-reply__t { color: #136B3D; }
 .ml-reply em { flex: none; font-style: normal; font-size: 11.5px; color: var(--ink-3); padding-top: 2px; }
+.ml-reply .ai-tag { flex: none; margin-top: 2px; }
 .ml-widen { font-weight: 600; font-size: 13.5px; }
 
 .ml-done { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 96px; padding: 12px 6px 0 16px; overflow: hidden; background: linear-gradient(135deg, rgba(233,246,239,.9), rgba(220,240,230,.85)); }

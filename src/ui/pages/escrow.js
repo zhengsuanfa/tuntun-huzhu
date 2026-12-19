@@ -594,7 +594,7 @@
       reply.content = AI.localAnswer(q, S.snapshot || s, role, oid, Date.now());
       reply.src = 'rule'; reply.note = note || '';
     }
-    if (!aiOn()) { setTimeout(function () { local(''); finish(); }, 250); return; }
+    if (!aiOn()) { local(''); finish(); return; } // 没有模型：直接给规则版答案（标「规则模板」），不加假的等待
     var history = chat.msgs.filter(function (m) { return m !== reply && !m.error && m.content; }).slice(-12).map(function (m) { return { role: m.role, content: m.content }; });
     var body = { messages: history, context: AI.contextSummary(s, role, oid, Date.now()) };
     function nonStream() {

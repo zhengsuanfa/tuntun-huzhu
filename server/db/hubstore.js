@@ -9,6 +9,13 @@
  * 全部在一个事务里，写入失败整体回滚。启动时 load() 从这些表重建引擎状态（重启不丢单、不丢账）。
  */
 const seqOf = (id) => Number(String(id).replace(/^\D+/, '')) || 0;
+// 消息的来源标记：pending（等模型生成）、tpl（用了模板，值是原因）、sim（模拟同学）
+const FLAGS = ['pending', 'tpl', 'sim'];
+function flagsOf(m) {
+  const f = {};
+  for (const k of FLAGS) if (m[k]) f[k] = m[k];
+  return Object.keys(f).length ? JSON.stringify(f) : null;
+}
 
 function createHubStore(db) {
   const cache = { meta: '', threads: new Map(), msgs: new Map(), asks: new Map(), reqs: new Map(), bal: new Map(), ledgerN: 0 };
@@ -17,7 +24,8 @@ function createHubStore(db) {
     return JSON.stringify({
       v: s.v, seed: s.seed, rev: s.rev, seq: s.seq, tseq: s.tseq, aseq: s.aseq, lseq: s.lseq,
       order: s.order, queue: s.queue, escrow: s.escrow, desk: s.desk || 0, rseq: s.rseq || 0, rorder: s.rorder || [],
-      rules: s.rules, policy: s.policy, persona: s.persona, live: s.live, banned: s.banned || {}
+      rules: s.rules, policy: s.policy, persona: s.persona, live: s.live, banned: s.banned || {},
+      clock: s.clock || 0, hold: s.hold || {}
     });
   }
 
@@ -65,14 +73,15 @@ function createHubStore(db) {
           writes++;
         }
         for (const m of log || []) {
-          const key = m.text + '\u0000' + (m.ai ? JSON.stringify(m.ai) : '');
+          const flags = flagsOf(m);
+          const key = m.text + '\u0000' + (m.ai ? JSON.stringify(m.ai) : '') + '\u0000' + (flags || '');
           if (cache.msgs.get(m.id) === key) continue;
           db.run(
-            `INSERT INTO messages (id, thread_id, seq, ts, type, from_id, to_id, text, body, owner_ok, ai, v)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET text = excluded.text, ai = excluded.ai`,
+            `INSERT INTO messages (id, thread_id, seq, ts, type, from_id, to_id, text, body, owner_ok, ai, v, flags)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET text = excluded.text, ai = excluded.ai, flags = excluded.flags`,
             m.id, m.thread, seqOf(m.id), m.ts, m.type, m.from, m.to, m.text || '', JSON.stringify(m.body || {}),
-            m.owner_ok ? JSON.stringify(m.owner_ok) : null, m.ai ? JSON.stringify(m.ai) : null, m.v || null
+            m.owner_ok ? JSON.stringify(m.owner_ok) : null, m.ai ? JSON.stringify(m.ai) : null, m.v || null, flags
           );
           cache.msgs.set(m.id, key);
           writes++;
@@ -133,8 +142,9 @@ function createHubStore(db) {
     for (const r of db.all('SELECT * FROM messages ORDER BY seq')) {
       const msg = { v: r.v || 'tuntun-a2a/1.0', id: r.id, thread: r.thread_id, ts: Number(r.ts), from: r.from_id, to: r.to_id, type: r.type, body: JSON.parse(r.body), owner_ok: r.owner_ok ? JSON.parse(r.owner_ok) : null, text: r.text };
       if (r.ai) msg.ai = JSON.parse(r.ai);
+      if (r.flags) Object.assign(msg, JSON.parse(r.flags));
       if (threads[r.thread_id]) threads[r.thread_id].log.push(msg);
-      cache.msgs.set(r.id, msg.text + '\u0000' + (msg.ai ? JSON.stringify(msg.ai) : ''));
+      cache.msgs.set(r.id, msg.text + '\u0000' + (msg.ai ? JSON.stringify(msg.ai) : '') + '\u0000' + (r.flags || ''));
     }
     const reqs = {};
     for (const r of db.all('SELECT id, data FROM peer_requests')) { reqs[r.id] = JSON.parse(r.data); cache.reqs.set(r.id, r.data); }
@@ -150,6 +160,8 @@ function createHubStore(db) {
       rules: m.rules || {}, policy: m.policy || {}, persona: m.persona || {}, live: m.live || [], banned: m.banned || {},
       reqs, rorder: (m.rorder || []).filter((id) => reqs[id]), rseq: m.rseq || 0
     };
+    if (m.clock) s.clock = m.clock;
+    if (m.hold && Object.keys(m.hold).length) s.hold = m.hold;
     cache.meta = metaOf(s);
     return s;
   }

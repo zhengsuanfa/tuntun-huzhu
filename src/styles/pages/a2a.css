@@ -272,6 +272,11 @@
 /* 真实模型（SAIG）：模型写的话在气泡末尾标「SAIG」；附照片理解任务 */
 .aa-ai { display: inline-block; margin-left: 5px; vertical-align: 1px; }
 .aa-ai .ai-tag { height: 16px; padding: 0 5px; font-size: 10px; }
+.aa-ai .ai-tag + .ai-tag { margin-left: 3px; }
+.aa-vstat { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; margin: -4px 0 10px; font-size: 11.5px; color: var(--ink-3); }
+.aa-vstat b { color: var(--ink-2); font-weight: 600; }
+.aa-cand .ai-tag--sim, .aa-cardcand__st .ai-tag--sim { margin-left: 4px; }
+.tl__text .ai-tag--sim { margin-left: 4px; vertical-align: 1px; }
 .aa-ai__why { margin-left: 5px; font-size: 11px; color: var(--ink-3, #8A93A6); }
 .aa-composer--photo { grid-template-columns: 42px 42px 1fr; }
 .aa-pick { position: relative; cursor: pointer; }

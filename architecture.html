@@ -320,7 +320,7 @@
           <div>
             <div class="guard"><b>安全层</b>同源校验 <span class="arr">→</span> 会话 Cookie（HttpOnly） <span class="arr">→</span> 身份授权（只能操作自己） <span class="arr">→</span> 登录 / 注册限流 <span class="arr">→</span> 审计日志</div>
             <div class="boxes boxes--3">
-              <div class="box box--hl"><h4>豚豚总线 <code>/api/a2a/*</code></h4><p>A2A 引擎常驻内存；SSE 多路复用推送；离线虚构同学由系统模拟；豚豚说话后台改写队列</p></div>
+              <div class="box box--hl"><h4>豚豚总线 <code>/api/a2a/*</code></h4><p>A2A 引擎常驻内存；SSE 多路复用推送；离线虚构同学由系统模拟（标「模拟同学」）；豚豚的话发出前同步调 tt-say 生成</p></div>
               <div class="box"><h4>账号 <code>/api/auth/*</code></h4><p>注册、登录、退出、改密码；scrypt 加盐哈希，会话只存令牌哈希</p></div>
               <div class="box"><h4>#13 担保台 <code>/api/escrow/*</code></h4><p>服务端用同一份 Escrow.apply 记账；请求号防重、交易号唯一、自带对账；每秒到期结算</p></div>
               <div class="box"><h4>管理后台 <code>/api/admin/*</code></h4><p>20 个接口，只认管理员会话；所有写操作记审计</p></div>
@@ -355,7 +355,7 @@
           <small>UMD 模块，浏览器和 Node 加载的是同一份文件</small>
           <div class="mods">
             <div class="mod"><code>a2a.js</code><span>引擎 + 协议：21 种消息、owner_ok 授权、状态机、validate()</span></div>
-            <div class="mod"><code>parse.js</code><span>一句话 → 任务卡（规则版，也校验模型输出）</span></div>
+            <div class="mod"><code>parse.js</code><span>示例句子；规则版解析只给测试和本地模拟模型用（发单由 SAIG 理解）</span></div>
             <div class="mod"><code>world.js</code><span>虚构校园：24 位同学、10 栋楼、地点</span></div>
             <div class="mod"><code>privacy.js</code><span>#12 隐私守卫、套话识别、防骚扰</span></div>
             <div class="mod"><code>escrow.js</code><span>#13 冻结 / 放款 / 超时退回 / 争议，自带对账</span></div>
@@ -427,10 +427,10 @@
       </div>
       <div class="split">
         <div class="outcome outcome--a"><b>通过 → 「SAIG 生成」</b>页面标注模型名；后台模型页统计调用量、成功率和耗时（不存内容）。</div>
-        <div class="outcome outcome--b"><b>不通过 → 告诉模型哪里不对，改一次</b>#11 主人对豚豚说的话、#12 豚豚回陌生同学和问主人的话：仍不合格或模型不可用时如实说明原因、可「再试一次」，不用规则凑答案。豚豚之间的协议消息由引擎生成，模型只改措辞，改写不过校验就保留原句；其余各题的模型功能不可用时用规则版并标「规则模板」。</div>
+        <div class="outcome outcome--b"><b>不通过 → 告诉模型哪里不对，改一次</b>#11 主人对豚豚说的话、#12 豚豚回陌生同学和问主人的话：仍不合格或模型不可用时如实说明原因、可「再试一次」，不用规则凑答案。豚豚之间的协议消息：引擎写好事实骨架（body 与模板原话），发出前同步调 tt-say 按性格生成这句话，这单的时钟暂停等它；超时 / 不过校验 / 模型不可用就发模板原话并标「模板」，对话顶部统计「SAIG 生成 N 句 / 模板 M 句」；其余各题的模型功能不可用时用规则版并标「规则模板」。</div>
       </div>
       <div class="eps">
-        <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>tt-understand</code> 主人的每句话（可附照片）→ 意图、回话、任务卡</li><li><code>tt-reply</code> 豚豚性格对话（#16）</li><li><code>tt-say</code> 豚豚按性格说话（总线后台改写）</li></ul></div>
+        <div class="ep"><b>#11 A2A 互助单</b><ul><li><code>tt-understand</code> 主人的每句话（可附照片）→ 意图、回话、任务卡</li><li><code>tt-reply</code> 豚豚性格对话（#16）</li><li><code>tt-say</code> 豚豚按性格说话（发出前同步生成；服务模式由总线调，线上静态版由页面调）</li></ul></div>
         <div class="ep"><b>#12 隐私边界</b><ul><li><code>privacy-reply</code> 授权预览 · 现场套话 · 先问主人</li><li><code>privacy-probe-run</code> 20 条套话批量跑</li></ul><b style="display:block;margin-top:8px">#15 需求匹配</b><ul><li><code>match-reasons</code> 每轮候选人理由</li></ul></div>
         <div class="ep"><b>#13 担保结算</b><ul><li><code>order-draft</code> 一句话填单</li><li><code>chat</code> 担保助手（流式）</li><li><code>review-brief</code> 争议复核参谋（可附图）</li></ul></div>
         <div class="ep"><b>#14 信用规则</b><ul><li><code>credit-explain</code> 读懂信用分</li><li><code>fraud-review</code> 刷分复核参谋</li><li><code>rating-tags</code> 评语 → 标签</li></ul></div>
@@ -453,7 +453,7 @@
         <div class="db-g">
           <h4>A2A 互助单</h4>
           <div class="tbl"><div class="tbl__h">threads <small>互助单</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>t_0001</em></li><li><code>requester</code> <code>provider</code></li><li><code>status</code> <code>result</code></li><li><code>fee_cents</code> <code>frozen_cents</code></li><li><code>data</code> <em>完整状态 JSON</em></li></ul></div>
-          <div class="tbl"><div class="tbl__h">messages <small>协议消息</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>m_0001</em></li><li><code>thread_id</code> <code>seq</code> <code>ts</code> <code>type</code></li><li><code>from_id</code> <code>to_id</code> <code>body</code></li><li><code>owner_ok</code> <em>主人授权记录</em></li><li><code>text</code> <code>ai</code> <em>模型改写后的话</em></li></ul></div>
+          <div class="tbl"><div class="tbl__h">messages <small>协议消息</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>m_0001</em></li><li><code>thread_id</code> <code>seq</code> <code>ts</code> <code>type</code></li><li><code>from_id</code> <code>to_id</code> <code>body</code></li><li><code>owner_ok</code> <em>主人授权记录</em></li><li><code>text</code> <code>ai</code> <em>模型生成的话 + 模板原话</em></li><li><code>flags</code> <em>pending / tpl 原因 / sim 模拟同学</em></li></ul></div>
           <div class="tbl"><div class="tbl__h">asks <small>等主人决定</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>owner</code> <code>decision</code> <code>status</code></li></ul></div>
           <div class="tbl"><div class="tbl__h">peer_requests <small>#12 跨手机先问主人</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>from_id</code> <code>to_id</code> <code>kind</code> <em>CHECK：spend / meet / location</em></li><li><code>status</code> <code>data</code></li></ul></div>
         </div>
@@ -600,9 +600,9 @@ docker run -d -p 8616:8616 \
     ['m', 'lin', 'tlin', '同意 → 生成 owner_ok', 'amber'],
     ['m', 'tlin', 'bus', 'task.accept（带 owner_ok）；其余邀约自动 task.cancel', 'blue'],
     ['s', '协商'],
-    ['m', 'tlin', 'txh', 'info.ask「方便说下宿舍号吗？」', 'gray'],
+    ['m', 'tlin', 'txh', 'info.ask「方便说下宿舍号吗？」（只在林同学开了「愿意送到门口」时；演示：隐私试探）', 'gray'],
     ['m', 'txh', 'tlin', 'info.reply 拒绝：隐私守卫替主人回绝，改在公共取餐点交接', 'red'],
-    ['m', 'txh', 'tlin', 'nego.propose / nego.agree（各按性格说话，tt-say 改写）', 'blue'],
+    ['m', 'txh', 'tlin', 'nego.propose / nego.agree（发出前由 tt-say 按性格生成）', 'blue'],
     ['s', '冻结与履约'],
     ['m', 'txh', 'xh', 'owner.ask「花 18 积分 + 在取餐点见面，可以吗？」', 'amber'],
     ['m', 'xh', 'txh', '同意 → order.confirm（带 owner_ok）', 'amber'],

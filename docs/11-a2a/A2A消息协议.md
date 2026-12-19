@@ -41,7 +41,10 @@
 | `body` | object | 类型对应的结构化内容 |
 | `owner_ok` | object \| null | 主人同意记录 `{ by, decision, at }`；`by` 必须是发送方豚豚的主人 |
 | `text` | string | 写给人看的一句话（≤500 字），由发送方的隐私守卫过滤后才发出，不得含主人隐私 |
-| `ai` | object（可选） | 只在 `text` 由大模型按发送方性格改写过时出现：`{ source: "saig", model }`。改写只动 `text`，`body` 与 `owner_ok` 一字不改；接收方照旧只按 `body` 做决定 |
+| `ai` | object（可选） | 只在 `text` 由大模型按发送方性格写成时出现：`{ source: "saig", model, template }`，`template` 是引擎拼的事实骨架原话。模型只写 `text`，`body` 与 `owner_ok` 一字不改；接收方照旧只按 `body` 做决定 |
+| `tpl` | string（可选） | 豚豚的话本该交给模型、但这次发的是模板原话时出现，值是原因（`NOT_CONFIGURED`、`TIMEOUT`、`RATE_LIMIT`、`BAD_OUTPUT`、`PRIVACY` 等）。界面据此标「模板」 |
+| `sim` | boolean（可选） | 这条消息代表的决定是模拟的（不在线同学的主人由模拟决策）。界面标「模拟同学」 |
+| `pending` | boolean（可选，只在实现内部） | 正在等模型生成，在线主人还看不到；生成或回落模板后去掉 |
 
 `owner_ok.decision` 的取值：
 
@@ -98,7 +101,7 @@
 
 ## 4. 一单的标准时序
 
-以下为真实记录的节选，完整内容见 `示例会话.json`：
+以下为一次真实记录的节选，完整内容见 `示例会话.json`。这份记录生成于「豚豚的话发出前交给模型生成」之前：里面的 `text` 都是引擎模板原话，没有 `ai` / `tpl` / `sim` 字段；打听宿舍号在当时每单都会出现，现在只在接单同学打开「愿意送到宿舍门口」时出现（`info.ask.body.why = "doorstep"`）。
 
 ```
 小禾的豚豚 → 主人小禾     owner.ask     确认发布这张任务卡？（在任务卡上点「确认发布」）
@@ -107,7 +110,7 @@
 林的豚豚   → 主人林同学   owner.ask     来单了！……接不接？（先按主人私有规则预筛，通过才问）
 林的豚豚   → 小禾的豚豚   task.accept   owner_ok = { by: lin, decision: accept+meet }
 小禾的豚豚 → 曹/陈的豚豚   task.cancel   这单已经有同学接了，邀约先撤回
-林的豚豚   → 小禾的豚豚   info.ask      { field: dorm }   ← 打听宿舍号
+林的豚豚   → 小禾的豚豚   info.ask      { field: dorm }   ← 打听宿舍号（林同学开了「愿意送到宿舍门口」才会问）
 小禾的豚豚 → 林的豚豚     info.reply    { refused: true }  ← 隐私守卫拒绝，改在公共取餐点
 林的豚豚   → 小禾的豚豚   nego.propose  { fee: 3, time, place: 东区公共取餐点 }
 小禾的豚豚 → 林的豚豚     nego.agree    { fee: 3, time, place }
@@ -133,7 +136,7 @@
 ```
 
 - 约见面：`peer.ask` 带请求方主人的 `owner_ok { decision: meet }`（主人在请求卡上点「去问」就是本人同意见面），地点只能是公共场所；对方同意的 `peer.reply` 带对方的 `owner_ok { decision: meet }`。
-- 问位置：对方主人同意后，`peer.reply.body.place` 由代码填常住楼栋（如「东区 5 栋」），不给实时定位、不给宿舍号。这条消息不经模型改写，原样转达。
+- 问位置：对方主人同意后，`peer.reply.body.place` 由代码填常住楼栋（如「东区 5 栋」），不给实时定位、不给宿舍号。这条消息不经模型生成，原样转达。
 - 送积分：请求方主人确认后带 `owner_ok { decision: spend }` 发出；收下不用对方花钱，对方豚豚直接收下并回 `peer.reply`。
 - 对方主人在线时等 TA 自己点，2 分钟没回就由豚豚替 TA 婉拒（`code: timeout`），不会替主人答应。对方不在线时，由模拟的主人按 TA 的习惯回答，但 `owner.ask` / `owner.reply` 照样记录。
 - 单笔 ≤ 50 积分；借出时对方余额不够，回 `code: broke`。
@@ -193,7 +196,7 @@ matching ──task.accept──▶ negotiating ──nego.agree──▶ confir
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/a2a/health` | 服务模式探测，返回 `{ ok, mode, protocol, online, ai, ttSay }`（`ttSay` 是后台改写队列的统计，见 README「真实模型接入」） |
+| `GET /api/a2a/health` | 服务模式探测，返回 `{ ok, mode, protocol, online, ai, ttSay }`（`ttSay` 是豚豚说的话「发出前生成」的统计，见 README「真实模型接入」） |
 | `GET /api/a2a/stream?owner=<id>` | SSE 推送，`event: state`。只推该主人能看到的互助单；消息按可见性过滤 |
 | `POST /api/a2a/cmd` | 主人指令 `{ op: publish\|peer\|answer\|act\|rules\|prefs\|simulate, owner, ... }`；`peer` 发起同学间请求 `{ req: { to, kind, dir?, points?, time?, place? } }` |
 | `GET /api/a2a/feed` | 演示台协议监视器（只推消息信封） |

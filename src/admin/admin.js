@@ -246,11 +246,11 @@
   var DETAIL_KEY = { reason: '原因', note: '说明', result: '结果', decision: '裁决', admin: '后台登录', status: '状态码', building: '楼栋', simulate: '系统模拟', sizeBytes: '大小', scope: '范围', round: '轮次', perOrder: '单笔上限', daily: '每日上限' };
   var DETAIL_VAL = { release: '放款', refund: '退回', a2a: '互助单与账本', escrow: '#13 担保台', all: '全部演示数据' };
   var SCOPE = { a2a: '互助单与账本', escrow: '#13 担保台', all: '全部演示数据' };
-  var AI_PATH = { '/api/ai/tt-understand': '豚豚理解主人的话', '/api/ai/tt-reply': '豚豚闲聊回复', '/api/ai/chat': '通用对话', '/api/ai/order-draft': '#13 下单草稿', '/api/ai/review-brief': '#13 复核摘要' };
+  var AI_PATH = { '/api/ai/tt-understand': '豚豚理解主人的话', '/api/ai/tt-reply': '豚豚闲聊回复', '/api/ai/tt-say': '豚豚说的话（发出前生成）', '/api/ai/chat': '通用对话', '/api/ai/order-draft': '#13 下单草稿', '/api/ai/review-brief': '#13 复核摘要' };
   var AI_ERR = { NOT_CONFIGURED: '未配置', RATE_LIMITED: '被限流', QUEUE_FULL: '排队已满', TIMEOUT: '超时', UPSTREAM_ERROR: '上游出错', BAD_OUTPUT: '输出不合格', INVALID_INPUT: '参数不对', NOT_FOUND: '接口不存在', FORBIDDEN_ORIGIN: '来源不允许', AUTH_REQUIRED: '未登录' };
   var TTSAY = [
-    ['calls', '模型调用'], ['done', '已改写'], ['unchanged', '原样保留'], ['rejected', '校验未过'], ['failed', '调用失败'],
-    ['dropped', '已丢弃'], ['stale', '已过期'], ['yielded', '让路给前台'], ['queued', '累计入队'], ['inflight', '改写中'], ['backlog', '排队中']
+    ['calls', '模型调用'], ['saig', 'SAIG 生成'], ['template', '用了模板'], ['rejected', '校验未过'], ['failed', '调用失败'],
+    ['timeout', '超时'], ['skipped', '暂停/停用时跳过'], ['inflight', '生成中'], ['waiting', '等待生成']
   ];
   var ESC_TONE = { pending: 'blue', delivering: 'blue', confirming: 'amber', disputed: 'red', released: 'green', refunded: 'gray' };
   var ESC_ROLE = { reviewer: '人工复核员', system: '系统' }; // 同学用真实名字（接口返回 names）
@@ -1547,11 +1547,11 @@
         '<p class="cd__foot">超过排队上限的请求会直接返回「忙」，页面自动走规则兜底。</p>' : empty('限流器未启用。', true) });
       var y = d.ttSay || {};
       var sayPills = (y.enabled ? pill('已开启', 'green', true) : pill('未开启', 'gray', true)) + (y.paused ? ' ' + pill('暂停中', 'amber', true) : '') + (y.stopped ? ' ' + pill('已停止：' + y.stopped, 'red') : '');
-      var say = card({ title: '豚豚改写队列', icon: 'sparkle', extra: sayPills, body: '<div class="mini">' + TTSAY.map(function (k) {
+      var say = card({ title: '豚豚说话（发出前生成）', icon: 'sparkle', extra: sayPills, body: '<div class="mini">' + TTSAY.map(function (k) {
         var v = y[k[0]];
         var warn = (k[0] === 'failed' || k[0] === 'rejected') && v > 0;
         return '<div class="' + (warn ? 'is-warn' : !v ? 'is-zero' : '') + '"><small>' + esc(k[1]) + '</small><b>' + num(v || 0) + '</b></div>';
-      }).join('') + '</div><p class="cd__foot">豚豚说的话先用规则生成、立即发出，再在后台交给模型按性格改写；改写结果要通过协议与隐私校验才会替换原文。</p>' });
+      }).join('') + '</div><p class="cd__foot">豚豚对同学和对主人说的话，发出前先交给模型按性格生成（单句 ' + esc(String(Math.round((y.timeoutMs || 15000) / 1000))) + ' 秒超时，最多 ' + esc(String(y.maxInflight || 2)) + ' 句同时生成）；生成结果要通过协议与隐私校验才发出。超时、限流、校验不过时发引擎的模板原话，界面标「模板」。</p>' });
       var pRows = (d.byPath || []).map(function (p) {
         var rate = p.calls ? p.ok / p.calls : null;
         return { cells: ['<span class="mono">' + esc(p.path) + '</span><span class="t2">' + esc(AI_PATH[p.path] || '其他接口') + '</span>', num(p.calls), num(p.ok),

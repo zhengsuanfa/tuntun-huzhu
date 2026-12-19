@@ -32,6 +32,7 @@ const SCENE = {
   'order.progress': '告诉对方履约进度',
   'order.receive': '告诉对方：主人确认收到了',
   'order.close': '结单时道谢或说明结果',
+  'rating.submit': '告诉对方豚豚：主人给这单打了几星、选了哪些评价',
   'match.round': '向自己的主人汇报这一轮问了哪些同学',
   'match.found': '告诉自己的主人：有人接单了',
   'owner.ask': '问自己的主人要不要做这个决定',

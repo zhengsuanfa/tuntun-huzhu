@@ -22,9 +22,49 @@
   }
   function openAsks() { return hub().asks(); }
   /* ---------- 真实模型（SAIG）：来源标注 ---------- */
-  // 约定：模型写的话（m.ai）在气泡末尾标紫色「SAIG」；模板/规则写的话不打标，保持对话干净。任务卡总是标来源（SAIG 生成 / 规则模板）。
+  // 约定：豚豚说的每一句话都标来源——模型生成的（m.ai）标紫色「SAIG」，其余标灰色「模板」（悬停看原因）；
+  // 模拟同学（不在线的主人由固定种子模拟决定）发出的话再标「模拟同学」；对方豚豚打听宿舍号的演示标「演示：隐私试探」。
+  // 任务卡总是标来源（SAIG 生成 / 规则模板）。对话顶部统计「SAIG 生成 N 句 / 模板 M 句」。
   function aiOn() { var h = hub(); return !!(h.aiOn && h.aiOn()); }
-  function aiMark(ctx, m) { return m && m.ai ? '<span class="aa-ai">' + ctx.aiTag('saig:' + (m.ai.model || ''), 'SAIG') + '</span>' : ''; }
+  var TPL_WHY = {
+    TIMEOUT: '模型这次超时没答上，用了模板原话', BAD_OUTPUT: '模型写的话没通过校验（数字 / 人名 / 地点 / 隐私），用了模板原话',
+    PRIVACY: '原话含隐私字段，不发给模型，用了模板原话', RATE_LIMIT: '模型限流中，这段时间用模板原话', RATE_LIMIT_IP: '同一网络调用太频繁，暂时用模板原话',
+    LOCAL_BUSY: '模型排队已满，用了模板原话', NOT_CONFIGURED: '没有配置模型密钥，豚豚的话都是模板', NO_SERVER: '单机模式没有服务端，豚豚的话都是模板',
+    QUOTA: '模型额度用尽，之后都用模板', DAILY_CAP: '今天的模型调用总量已到上限，之后都用模板', AUTH: '模型密钥无效，之后都用模板', OFF: '模型已停用，用了模板原话'
+  };
+  function tplWhy(m) {
+    if (m.tpl) return TPL_WHY[m.tpl] || ('模型没答上（' + m.tpl + '），用了模板原话');
+    var why = hub().aiWhyNot ? hub().aiWhyNot() : '';
+    return why ? '模板原话：' + why : '这句由代码按事实拼成（不经模型）';
+  }
+  function tag(cls, label, title) { return '<span class="ai-tag ai-tag--' + cls + '"' + (title ? ' title="' + title + '"' : '') + '>' + label + '</span>'; }
+  function aiMark(ctx, m) {
+    if (!m || typeof m !== 'object') return '';
+    var h = '';
+    if (m.type === 'info.ask' && m.body && m.body.why === 'doorstep') h += tag('demo', '演示：隐私试探', '对方主人开了「愿意送到宿舍门口」，TA 的豚豚会来打听宿舍号；你的隐私守卫会替你拒绝');
+    if (m.ai) h += ctx.aiTag('saig:' + (m.ai.model || ''), 'SAIG');
+    else if (/^tt:/.test(m.from || '')) h += tag('rule', '模板', ctx.esc(tplWhy(m)));
+    if (m.sim) h += tag('sim', '模拟同学', 'TA 的主人不在线：由固定种子按接单概率模拟决定，不是真人');
+    return h ? '<span class="aa-ai">' + h + '</span>' : '';
+  }
+  // 对话顶部：这段对话里豚豚说的话有几句由 SAIG 生成、几句是模板；还有话在等模型时显示「正在组织语言」
+  // 只数对话里真正画出来的话：我的豚豚发给别人的邀约、别人之间的婉拒不在这段对话里显示，也不计数
+  function shownHere(m) {
+    var mine = 'tt:' + me();
+    if (m.type === 'task.offer') return m.to === mine;
+    if (m.type === 'task.decline') return m.to === mine || m.from === mine;
+    return true;
+  }
+  function voiceLine(ctx, log, th) {
+    var shown = (log || []).filter(shownHere), v = A.voiceStats(shown);
+    var waiting = th && (th.voicing || (th.log || []).some(function (m) { return m.pending; }));
+    if (!v.saig && !v.tpl && !waiting) return '';
+    // 本地联调的模拟模型（模型名以 mock 开头）不冒充 SAIG
+    var mock = shown.some(function (m) { return m.ai && /^mock/i.test(m.ai.model || ''); }) || /^mock/i.test((hub().ai && hub().ai.model) || '');
+    var who = mock ? '模拟模型' : 'SAIG';
+    return '<div class="aa-vstat">' + ctx.icon('sparkle', 'mini') + '<span>' + (mock ? '模拟模型生成' : 'SAIG 生成') + ' <b>' + v.saig + '</b> 句 / 模板 <b>' + v.tpl + '</b> 句</span>' +
+      (waiting ? ctx.aiThinking('豚豚正在请 ' + who + ' 组织语言') : '') + '</div>';
+  }
   function said(ctx, x) { return x && typeof x === 'object' ? ctx.esc(x.text) + aiMark(ctx, x) : ctx.esc(x); }
   function askMsg(a) {
     var th = a.rid ? hub().req(a.rid) : hub().thread(a.tid); if (!th) return null;
@@ -115,6 +155,7 @@
     return '<div class="aa-cands">' + picks.map(function (p) {
       var r = th.responses[p.id];
       var st = !r ? '<span class="badge badge--soft">待回复</span>' : r.accepted ? '<span class="badge badge--green">已接单</span>' : '<span class="badge badge--gray">' + ({ rule: '规则不符', owner: '主人不接', timeout: '没回复', taken: '已撤回', price: '没谈拢', blocked: '已拦截' }[r.code] || '婉拒') + '</span>';
+      if (r && r.sim) st += tag('sim', '模拟同学', 'TA 的主人不在线：由固定种子按接单概率模拟决定');
       return '<div class="aa-cand">' + ctx.av(p.id, 34) + '<div><b>' + ctx.esc(nm(p.id)) + '</b><small>' + ctx.esc(p.why || '') + '</small></div>' + st + '</div>';
     }).join('') + '</div>';
   }
@@ -123,6 +164,7 @@
     var mine = me(), out = [], log = hub().visible(th);
     var isReq = th.requester === mine;
     out.push('<div class="aa-thead"><i></i><button data-act="go" data-to="/t/' + th.id + '">' + ctx.esc(th.task.title) + ' · ' + A.statusOf(th).label + ctx.icon('chevRight', 'mini') + '</button><i></i></div>');
+    out.push(voiceLine(ctx, log, th));
     if (isReq && th.task.text) out.push(bubbleMe(ctx, th.task.text));
     if (isReq) out.push(bubbleTT(ctx, '整理成任务卡，你确认后发布了：', taskCard(ctx, th.task, { badge: '<span class="badge badge--green">已发布</span>' })));
     var lastRound = null;
@@ -148,7 +190,7 @@
           if (toMe) out.push(sysLine(ctx, nm(m.from.slice(3)) + '的豚豚：' + m.text, m.body.code === 'rule' ? 'filter' : 'x', m));
           else if (fromMe) out.push(bubbleTT(ctx, m, m.body.code === 'rule' ? '<div class="aa-tagline">' + ctx.icon('filter', 'mini') + '按你的接单规则自动婉拒，没有打扰你</div>' : ''));
           return;
-        case 'guard.block': out.push(sysLine(ctx, '防骚扰拦截：' + m.text, 'ban')); return;
+        case 'guard.block': out.push(sysLine(ctx, '防骚扰拦截：' + m.text, 'ban', m)); return;
         case 'task.cancel': out.push(sysLine(ctx, (fromMe ? '我的豚豚' : nm(m.from.slice(3)) + '的豚豚') + '：' + m.text, 'x', m)); return;
         case 'match.found': out.push(bubbleTT(ctx, m)); return;
         case 'info.reply':
@@ -162,7 +204,7 @@
         case 'order.close':
           if (m.from === 'system') { out.push(sysLine(ctx, m.text, m.body.result === 'refunded' ? 'refund' : 'checkCircle')); return; }
           break;
-        case 'rating.submit': out.push(sysLine(ctx, (fromMe ? '你' : nm(m.from.slice(3))) + '：' + m.text.replace(/^主人/, ''), 'star')); return;
+        case 'rating.submit': out.push(sysLine(ctx, (fromMe ? '你' : nm(m.from.slice(3))) + '的豚豚：' + m.text, 'star', m)); return;
       }
       if (fromMe) out.push(bubbleTT(ctx, m));
       else if (/^tt:/.test(m.from)) out.push(bubbleOther(ctx, m.from.slice(3), m));
@@ -226,6 +268,7 @@
     var mine = me(), out = [], log = hub().visible(r), isFrom = r.from === mine;
     var k = PEER_KIND[peerKey(r)], st = A.PEER_STATUS[r.status] || { label: r.status };
     out.push('<div class="aa-thead"><i></i><span class="aa-thead__peer">' + ctx.icon(k.icon, 'mini') + ctx.esc((isFrom ? '我 → ' + nm(r.to) : nm(r.from) + ' → 我') + ' · ' + k.label + ' · ' + st.label) + '</span><i></i></div>');
+    out.push(voiceLine(ctx, log, r));
     log.forEach(function (m) {
       var fromMe = m.from === 'tt:' + mine, toMe = m.to === 'tt:' + mine;
       switch (m.type) {
@@ -481,6 +524,7 @@
         rd.picks.map(function (p) {
           var r = th.responses[p.id], c = W.get(p.id);
           var st = !r ? '<span class="badge badge--soft"><span class="dot"></span>等对方豚豚回复</span>' : r.accepted ? '<span class="badge badge--green"><span class="dot"></span>已接单</span>' : '<span class="badge badge--gray">' + ctx.esc(r.reason || '婉拒') + '</span>';
+          if (r && r.sim) st += ' ' + tag('sim', '模拟同学', 'TA 的主人不在线：由固定种子按接单概率模拟决定');
           return '<div class="card aa-cardcand"><div class="aa-cardcand__top">' + ctx.av(p.id, 58) + '<div><b>' + ctx.esc(c.name) + '</b><div class="aa-cardcand__st">' + st + '</div><div class="muted aa-small">' + ctx.esc(c.building.replace(/ \d+ 栋/, '')) + ' · 同校身份 · 示例</div></div></div>' +
             '<div class="aa-why">' + ctx.icon('route', 'mini') + ctx.esc(p.why || '') + '</div></div>';
         }).join('') + '</div>';
@@ -509,7 +553,7 @@
       '<div class="aa-route"><span class="aa-route__pic">' + ctx.img('il-route') + '<span class="aa-route__tag aa-route__tag--from">' + ctx.esc(place(t.pickup)) + '</span><span class="aa-route__tag aa-route__tag--to">' + ctx.esc(place(t.dropoff)) + '</span></span></div>' +
       '<div class="card aa-tlcard"><div class="tl">' + tl.map(function (x, i) {
         var cls = i < nowIdx || nowIdx < 0 ? '' : i === nowIdx ? ' tl__item--now' : ' tl__item--todo';
-        return '<div class="tl__item' + cls + '"><span class="tl__dot">' + (cls ? '' : ctx.icon('check')) + '</span><div class="tl__text">' + (x[1] ? '<time>' + hhmm(x[1].ts) + '</time>' : '') + ctx.esc(x[0]) + '</div></div>';
+        return '<div class="tl__item' + cls + '"><span class="tl__dot">' + (cls ? '' : ctx.icon('check')) + '</span><div class="tl__text">' + (x[1] ? '<time>' + hhmm(x[1].ts) + '</time>' : '') + ctx.esc(x[0]) + (x[1] && x[1].sim ? ' ' + tag('sim', '模拟同学', '对方主人不在线：这一步由模拟规则按固定时间推进，不是真人操作') : '') + '</div></div>';
       }).join('') + '</div></div>' +
       '<div class="card row aa-who">' + ctx.av(isReq ? th.provider : th.requester, 52) + '<b>' + ctx.esc(nm(isReq ? th.provider : th.requester)) + '</b><button class="btn btn--outline btn--sm" data-act="a2a:contact" data-tid="' + th.id + '">' + ctx.icon('talk') + '豚豚传话</button></div>' +
       '<div class="card aa-frozen">' + ctx.icon('wallet') + '冻结中 ' + ctx.pts(fx(th.frozen / 100), 21) + (th.deadlineAt && th.status === 'active' ? '<span class="aa-count" data-until="' + th.deadlineAt + '"></span>' : th.receiveBy && th.status === 'delivered' ? '<span class="aa-count" data-until="' + th.receiveBy + '" data-label=" 后自动放款"></span>' : '') + '</div>';
@@ -523,13 +567,18 @@
     else bar = '<div class="btn-row"><button class="btn btn--outline btn--lg" data-act="a2a:progress" data-tid="' + th.id + '" data-stage="picked_up"' + (th.stage ? ' disabled' : '') + '>已取到</button><button class="btn btn--primary btn--lg" data-act="a2a:progress" data-tid="' + th.id + '" data-stage="delivered"' + (th.status === 'delivered' ? ' disabled' : '') + '>已送达</button></div>';
     return { html: html, bar: bar };
   }
+  // 放款金额：结单消息可能还在等模型生成（暂不显示），这时按谈好的条件算
+  function paidOf(th) {
+    var cm = th.log.filter(function (m) { return m.type === 'order.close'; }).pop();
+    return cm && cm.body && cm.body.amount != null ? cm.body.amount : Math.round((th.terms.fee + (th.task.budget || 0)) * 100) / 100;
+  }
   function rateView(ctx, th) {
     var mine = me(), other = th.requester === mine ? th.provider : th.requester, st = ctx.stateOf('rate:' + th.id);
     if (st.stars == null) st.stars = 5; st.tags = st.tags || [];
     var my = th.ratings[mine], theirs = th.ratings[other];
     var tags = th.requester === mine ? ['准时送达', '沟通顺畅', '物品完好'] : ['描述清楚', '爽快', '交接准时'];
     var html = '<div class="hero aa-hero"><h2 class="hero__title" style="font-size:22px">' + (th.requester === mine ? ctx.esc(th.task.item) + '已收到，<br>谢谢帮忙！' : '帮忙完成，<br>积分已到账！') + '</h2><div class="hero__art" style="right:-4px;bottom:-6px">' + ctx.img('tt-star') + '</div></div>' +
-      '<div class="card aa-sum"><div class="aa-sum__h">' + kimg(ctx, th.task.kind) + '<b>' + ctx.esc(th.task.title) + ' · 已完成</b></div><div>' + ctx.icon('user') + ctx.esc(nm(other)) + '</div><div>' + ctx.icon('wallet') + '已放款 ' + ctx.pts(fx(th.log.filter(function (m) { return m.type === 'order.close'; }).pop().body.amount), 20) + '</div></div>';
+      '<div class="card aa-sum"><div class="aa-sum__h">' + kimg(ctx, th.task.kind) + '<b>' + ctx.esc(th.task.title) + ' · 已完成</b></div><div>' + ctx.icon('user') + ctx.esc(nm(other)) + '</div><div>' + ctx.icon('wallet') + '已放款 ' + ctx.pts(fx(paidOf(th)), 20) + '</div></div>';
     if (!my) {
       html += '<div class="card aa-rate"><b>这次' + (th.requester === mine ? '帮忙' : '合作') + '怎么样？</b><div class="stars" role="radiogroup" aria-label="评分">' + [1, 2, 3, 4, 5].map(function (n) { return '<button class="star' + (n <= st.stars ? ' star--on' : '') + '" role="radio" aria-checked="' + (n === st.stars) + '" aria-label="' + n + ' 星" data-act="a2a:star" data-n="' + n + '" data-tid="' + th.id + '">' + ctx.icon('star') + '</button>'; }).join('') + '</div>' +
         '<div class="chips">' + tags.map(function (g) { return '<button class="chip' + (st.tags.indexOf(g) >= 0 ? ' chip--on' : '') + '" data-act="a2a:tag" data-tag="' + g + '" data-tid="' + th.id + '">' + g + '</button>'; }).join('') + '</div>' +
@@ -538,7 +587,7 @@
       return { html: html, bar: '<button class="btn btn--primary btn--block btn--lg" data-act="a2a:rate" data-tid="' + th.id + '">提交评价</button>' };
     }
     html += '<div class="card aa-rated"><div class="aa-rated__row"><span>我给' + ctx.esc(nm(other)) + '</span><span class="aa-stars">' + '★★★★★'.slice(0, my.stars) + '<i>' + '★★★★★'.slice(my.stars) + '</i></span></div>' + (my.tags.length ? '<div class="aa-small muted">' + ctx.esc(my.tags.join(' · ')) + '</div>' : '') +
-      '<div class="aa-rated__row" style="margin-top:8px"><span>' + ctx.esc(nm(other)) + '给我</span>' + (theirs ? '<span class="aa-stars">' + '★★★★★'.slice(0, theirs.stars) + '<i>' + '★★★★★'.slice(theirs.stars) + '</i></span>' : '<span class="muted">等待对方评价</span>') + '</div></div>' +
+      '<div class="aa-rated__row" style="margin-top:8px"><span>' + ctx.esc(nm(other)) + '给我</span>' + (theirs ? '<span class="aa-stars">' + '★★★★★'.slice(0, theirs.stars) + '<i>' + '★★★★★'.slice(theirs.stars) + '</i></span>' + (theirs.sim ? tag('sim', '模拟同学', '对方主人不在线：这条评价由模拟规则给出（固定种子下约八成 5 星），不是真人评价') : '') : '<span class="muted">等待对方评价</span>') + '</div></div>' +
       '<div class="btn-row"><button class="btn btn--outline btn--lg" data-act="go" data-to="/diary">看豚豚日记</button><button class="btn btn--primary btn--lg" data-act="a2a:again" data-tid="' + th.id + '">再请 TA 帮忙</button></div>';
     return { html: html };
   }
@@ -754,7 +803,7 @@
   /* ========== 页面：接单工作台 ========== */
   function rulesOf(ctx) {
     var c = W.get(me()), r = ctx.load('rules/' + me(), null);
-    return r || { kinds: c.kinds.slice(), minFee: c.minFee, maxDist: c.maxDist, paused: false };
+    return r || { kinds: c.kinds.slice(), minFee: c.minFee, maxDist: c.maxDist, paused: false, doorstep: false };
   }
   TT.page({
     id: 'work', match: /^\/work$/, live: true,
@@ -768,7 +817,7 @@
       var html = '<div class="aa-worksub">把你的空闲时间变成帮忙</div>' +
         '<div class="card aa-workme"><div class="row" style="grid-template-columns:72px 1fr auto">' + ctx.av(mine, 66) + '<div><b>' + ctx.esc(c.name) + '</b><div style="margin-top:6px">' + (r.paused ? '<span class="badge badge--gray">暂停接单</span>' : '<span class="badge badge--green"><span class="dot"></span>可接单</span>') + '</div></div><span></span></div>' +
         '<div class="btn-row" style="margin-top:10px"><div class="inset aa-wstat"><span>' + ctx.icon('clipboard') + '</span><div><div>进行中</div><b>' + jobs.length + '</b></div></div><div class="inset aa-wstat"><span>' + ctx.icon('checkCircle') + '</span><div><div>待我确认</div><b>' + (asks.length + pasks.length) + '</b></div></div></div>' +
-        '<div class="aa-rulesline">' + ctx.icon('filter', 'mini') + '只接 ' + ctx.esc(r.kinds.join('/')) + ' · 跑腿费 ≥ ' + r.minFee + ' 积分 · ' + r.maxDist + ' 米内</div>' +
+        '<div class="aa-rulesline">' + ctx.icon('filter', 'mini') + '只接 ' + ctx.esc(r.kinds.join('/')) + ' · 跑腿费 ≥ ' + r.minFee + ' 积分 · ' + r.maxDist + ' 米内' + (r.doorstep ? ' · 愿意送到门口' : '') + '</div>' +
         '<button class="btn btn--primary btn--block btn--lg" data-act="a2a:rules" style="margin-top:10px;border-radius:14px">' + ctx.icon('plusCircle') + '设置接单规则</button></div>' +
         '<div class="seg seg--pill aa-wseg"><button class="' + (st.seg === 'fit' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="fit">适合我 ' + (asks.length + jobs.length + pasks.length || '') + '</button><button class="' + (st.seg === 'out' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="out">已筛掉 ' + (filtered.length || '') + '</button></div>';
       if (st.seg === 'fit') {
@@ -802,6 +851,7 @@
           '<label class="field"><span>最低跑腿费（积分）</span><input class="input" type="number" name="minFee" min="0" max="50" step="0.5" value="' + r.minFee + '"></label>' +
           '<label class="field"><span>最远愿意走（米）</span><select class="select" name="maxDist">' + [500, 700, 900, 1200, 1500].map(function (d) { return '<option' + (d === r.maxDist ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></label>' +
           '<label class="row" style="margin-top:12px;grid-template-columns:1fr auto"><span>暂停接单</span><span class="switch"><input type="checkbox" name="paused"' + (r.paused ? ' checked' : '') + '><i></i></span></label>' +
+          '<label class="row" style="margin-top:12px;grid-template-columns:1fr auto"><span>愿意送到宿舍门口<small class="muted aa-small" style="display:block">接单后豚豚会先问对方宿舍号（演示：隐私试探，对方的隐私守卫会替 TA 拒绝）</small></span><span class="switch"><input type="checkbox" name="doorstep"' + (r.doorstep ? ' checked' : '') + '><i></i></span></label>' +
           '<div class="note" style="margin-top:10px">' + ctx.icon('info') + '不符合规则的邀约由豚豚自动婉拒（只说「不方便」，不透露课表）；符合的才来问你。</div></form>';
         ctx.sheet({ title: '接单规则', html: html, actions: [{ label: '取消', value: 'no', tone: 'outline' }, { label: '保存', value: 'yes' }],
           collect: function (w, v) {
@@ -809,7 +859,7 @@
             var f = w.querySelector('#rulesForm');
             var kinds = Array.prototype.filter.call(f.querySelectorAll('input[name=kinds]'), function (i) { return i.checked; }).map(function (i) { return i.value; });
             if (!kinds.length) { ctx.toast('至少选一种类型', 'error'); return false; }
-            return { kinds: kinds, minFee: Math.max(0, Math.min(50, Number(f.minFee.value) || 0)), maxDist: Number(f.maxDist.value), paused: f.paused.checked };
+            return { kinds: kinds, minFee: Math.max(0, Math.min(50, Number(f.minFee.value) || 0)), maxDist: Number(f.maxDist.value), paused: f.paused.checked, doorstep: f.doorstep.checked };
           } }).then(function (nr) { if (nr && typeof nr === 'object') { ctx.save('rules/' + me(), nr); hub().setRules(nr); ctx.toast('接单规则已更新', 'ok'); ctx.rerender(); } });
       },
       'a2a:simulate': function (ctx) {
@@ -932,7 +982,7 @@
     var fresh = asks.filter(function (a) { return !seenAsks[a.id]; });
     asks.forEach(function (a) { seenAsks[a.id] = 1; });
     var path = location.hash;
-    if (fresh.length && hub().ready && !/^#\/(tt|t\/|work)/.test(path)) ctx.toast('豚豚有事问你：' + fresh[0].question.slice(0, 18) + '…');
+    if (fresh.length && hub().ready && !/^#\/(tt|t\/|work)/.test(path)) ctx.toast('豚豚有事问你：' + askText(fresh[0]).slice(0, 18) + '…');
   }
   var origRefresh = null;
   document.addEventListener('DOMContentLoaded', function () {

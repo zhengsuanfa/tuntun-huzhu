@@ -261,7 +261,8 @@
       '<div class="ml-score"><b data-count>' + s + '</b><small>综合分</small><span class="bar"><i style="width:' + s + '%"></i></span></div></div>' +
       '<div class="ml-why">' + ctx.icon('route', 'mini') + '<span>' + E(ctx, aiText(e, x) || x.why) + '</span>' + reasonTag(ctx, e, x) + '</div>' +
       (aiText(e, x) ? '<div class="ml-basis">依据：' + E(ctx, x.why) + '</div>' : '') +
-      '<div class="ml-reply ml-reply--' + (x.accepted ? 'ok' : 'no') + '">' + badge + '<span class="ml-reply__t">' + E(ctx, x.reason.replace(/（接单概率 \d+%）$/, '')) + '</span><em>接单概率 ' + Math.round(x.chance * 100) + '%</em></div></div>';
+      // 接不接、婉拒的说法都是模拟结果（固定种子 + 接单概率），不是真人回复，也不经模型：标「模拟」
+      '<div class="ml-reply ml-reply--' + (x.accepted ? 'ok' : 'no') + '">' + badge + '<span class="ml-reply__t">' + E(ctx, x.reason.replace(/（接单概率 \d+%）$/, '')) + '</span><span class="ai-tag ai-tag--sim" title="接不接由固定种子按接单概率模拟；婉拒的说法也是模拟的，不是真人回复">模拟</span><em>接单概率 ' + Math.round(x.chance * 100) + '%</em></div></div>';
   }
   function roundHtml(ctx, r, pk, e) {
     return '<section class="ml-round" id="ml-r' + r.round + '" aria-label="第 ' + r.round + ' 轮">' +

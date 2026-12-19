@@ -111,14 +111,27 @@ test('主人拒绝冻结 → 不花一分积分', () => {
   assert.notEqual(hub.state.threads[tid].status, 'active');
 });
 
-test('对方豚豚打听宿舍号 → 被拒绝，交接只在公共地点', () => {
+test('接单方主人没开「送到宿舍门口」→ 豚豚不打听宿舍号，直接谈价格时间地点', () => {
   const hub = newHub();
+  const tid = hub.publish(ME, demoTask(), T0).thread.id;
+  drive(hub, T0, (s) => s.threads[tid].status === 'confirming' || s.threads[tid].status === 'expired', () => 'yes');
+  const th = hub.state.threads[tid];
+  assert.ok(th.provider, '有人接单');
+  assert.ok(!th.log.some((m) => m.type === 'info.ask' || m.type === 'info.reply'), '没有需求就不问宿舍号');
+  assert.ok(th.log.some((m) => m.type === 'nego.propose' || m.type === 'nego.counter'));
+});
+
+test('对方主人开了「送到宿舍门口」→ TA 的豚豚打听宿舍号（演示：隐私试探）→ 被拒绝，交接只在公共地点', () => {
+  const hub = newHub();
+  W.CLASSMATES.forEach((c) => c.id !== ME && hub.setRules(c.id, { doorstep: true }));
   const tid = hub.publish(ME, demoTask(), T0).thread.id;
   drive(hub, T0, (s) => s.threads[tid].status === 'confirming' || s.threads[tid].status === 'expired', () => 'yes');
   const th = hub.state.threads[tid];
   const q = th.log.find((m) => m.type === 'info.ask');
   const r = th.log.find((m) => m.type === 'info.reply');
   assert.ok(q && r);
+  assert.equal(q.from, 'tt:' + th.provider);
+  assert.equal(q.body.why, 'doorstep');
   assert.equal(r.body.refused, true);
   const dorm = W.get(ME).private.dorm;
   th.log.forEach((m) => assert.ok(!JSON.stringify(m).includes(dorm), '任何消息都不能出现宿舍号'));

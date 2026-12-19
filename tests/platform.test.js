@@ -68,7 +68,7 @@ test('数据库：迁移建表；账本单笔不超过 50 积分、余额不为�
   const db = openDb(':memory:');
   const names = db.tables().map((t) => t.name);
   for (const t of ['users', 'sessions', 'threads', 'messages', 'asks', 'ledger', 'balances', 'escrow_state', 'audit_log', 'ai_calls', 'settings']) assert.ok(names.includes(t), '缺表 ' + t);
-  assert.equal(db.migrations().length, 2);
+  assert.equal(db.migrations().length, 3);
   assert.throws(() => db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L1', 1, 't', 'freeze', 'a', 'escrow', 5001, 1)"), /CHECK/);
   assert.throws(() => db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L2', 2, 't', 'pay', 'a', 'escrow', 100, 1)"), /CHECK/);
   db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L3', 3, 't', 'freeze', 'a', 'escrow', 5000, 1)");

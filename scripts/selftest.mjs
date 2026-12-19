@@ -165,7 +165,7 @@ if (configured) {
   p('```');
   if (r.code) allOk = false;
 } else {
-  p('⚠️ **未执行**：当前环境没有 `SAIG_API_KEY`（本机钥匙串中未找到 `qidu / SAIG-2026-Claude-Code`）。');
+  p('⚠️ **未执行**：当前环境没有 `SAIG_API_KEY`（.env、环境变量和 `SAIG_KEYCHAIN_SERVICE` 指定的钥匙串条目里都没有找到）。');
   p();
   p('已完成的是模拟上游的集成测试（见第 1 节 `server.test.js` / `saig.test.js` / `a2a-server.test.js`）。配好密钥后执行：');
   p();

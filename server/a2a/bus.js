@@ -15,14 +15,16 @@
  * 持久化：opts.store（server/db/hubstore.js）——启动时从数据库恢复引擎状态，之后每次变化写穿到数据库。
  * 有 SSE 连接的主人 = 真人（豚豚遇到花积分/见面/透露位置会等 TA 决定）；其余同学的主人由模拟决策。
  *
- * 豚豚说人话（配置了模型密钥时，opts.ai = { client, config }）：
- *   引擎照常立刻发出模板话；总线把「在线真人看得到的、豚豚发出的」新消息排进后台改写队列，
- *   由 server/ai/features/a2a.js 的 sayLine() 按发送方豚豚的性格改写 text。校验通过才替换 m.text 并标 m.ai，
- *   body / owner_ok / 账本永远不动；任何失败都保留模板。后台改写绝不和主人自己的请求抢额度：
- *   - 同时最多 1 条；只在共享限流器完全空闲（active=0 且 queued=0）时才发起，否则下个 tick 再看；
- *   - 问主人的话最先改；其余先改最新的一句（主人正在看的那句），积压超过 8 条丢最旧的，
- *     消息超过 20 秒还没轮到就放弃，单次请求 12 秒超时，同一条消息从不重试；
- *   - 429 / 本地排队满 → 暂停 30 秒；额度用尽 / 认证失败 / 无权限 → 停用到服务重启。
+ * 豚豚说的话由模型生成（配置了模型密钥时，opts.ai = { client, config }）：
+ *   引擎（opts.voice）把「在线真人看得到的、豚豚发出的」消息和问主人的话先标 pending、这单的时钟暂停；
+ *   总线同步调用 server/ai/features/a2a.js 的 sayLine()（tt-say），按发送方豚豚的性格把事实骨架写成一句话，
+ *   校验通过才发出并标 m.ai（来源 saig + 模型名）；失败就发出模板原话并标 m.tpl（原因），界面标「模板」。
+ *   body / owner_ok / 账本永远不动。调用走共享限流器（和主人自己的请求同一个并发 / 排队上限）：
+ *   - 同时最多 SAIG_SAY_INFLIGHT 句（默认 2）；按消息先后顺序生成（对话顺序不乱）；
+ *   - 单句 SAIG_SAY_TIMEOUT_MS 超时（默认 15 秒），同一句话从不重试，超时 / 校验不过 / 出错 → 模板；
+ *   - 原话含隐私字段 → 不发给模型，直接用模板；
+ *   - 429 → 30 秒内的话都用模板；额度用尽 / 认证失败 / 无权限 → 停用到服务重启（之后全部用模板，界面如实标注）。
+ *   没配置密钥时不生成，所有豚豚的话都是模板并标「模板」。
  */
 const A = require('../../src/core/a2a.js');
 const W = require('../../src/core/world.js');
@@ -30,9 +32,15 @@ const Persona = require('../../src/core/persona.js');
 
 const MAX_BODY = 64 * 1024;
 const HUMAN_GRACE_MS = 20000; // 断线重连期间仍视为真人，避免刚好落到模拟决策
-const SAY_DEFAULTS = { maxInflight: 1, maxBacklog: 8, maxAgeMs: 20000, timeoutMs: 12000, pauseMs: 30000, pumpMs: 250 };
-const SAY_SKIP = new Set(['owner.reply', 'rating.submit', 'guard.block']); // 主人原话、评分记录、安全拦截保持原样
-const SAY_PAUSE = new Set(['RATE_LIMIT', 'LOCAL_BUSY']);
+const posInt = (v, d) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : d);
+// 创建总线时再读环境变量（server/index.js 先 require 本模块、后加载 .env）
+const sayDefaults = (env = process.env) => ({
+  maxInflight: posInt(env.SAIG_SAY_INFLIGHT, 2),
+  timeoutMs: posInt(env.SAIG_SAY_TIMEOUT_MS, 15000),
+  pauseMs: 30000,
+  pumpMs: 250
+});
+const SAY_PAUSE = new Set(['RATE_LIMIT']);
 const SAY_STOP = new Set(['QUOTA', 'AUTH', 'FORBIDDEN', 'NOT_CONFIGURED']);
 const seqOf = (id) => Number(String(id).slice(2)) || 0;
 
@@ -75,14 +83,15 @@ function viewFor(core, owner) {
   const threads = {};
   const order = [];
   A.threadsOf(s, owner).forEach((th) => {
-    const copy = Object.assign({}, th, { log: A.visibleLog(th, owner) });
+    // voicing：这单有话还在等模型生成（界面显示「豚豚正在请 SAIG 组织语言」）
+    const copy = Object.assign({}, th, { log: A.visibleLog(th, owner), voicing: th.log.some((m) => m.pending) });
     threads[th.id] = copy;
     order.push(th.id);
   });
   // 同学之间的请求（借 / 送积分、约见面、问位置）：只给发起方和对方看，各自只看到自己豚豚收发的消息
   const reqs = {};
   const rorder = [];
-  A.reqsOf(s, owner).forEach((r) => { reqs[r.id] = Object.assign({}, r, { log: A.visibleLog(r, owner) }); rorder.push(r.id); });
+  A.reqsOf(s, owner).forEach((r) => { reqs[r.id] = Object.assign({}, r, { log: A.visibleLog(r, owner), voicing: r.log.some((m) => m.pending) }); rorder.push(r.id); });
   const asks = {};
   Object.keys(s.asks).forEach((k) => {
     const a = s.asks[k];
@@ -120,8 +129,9 @@ function createBus(opts = {}) {
   };
   const store = opts.store || null;
   function freshCore(state) {
-    const h = A.createHub({ seed: 'tuntun-demo', isHuman, isOnline, timing: opts.timing, state: state || undefined });
+    const h = A.createHub({ seed: 'tuntun-demo', isHuman, isOnline, timing: opts.timing, state: state || undefined, voice: !!(opts.ai && opts.ai.client) });
     W.CLASSMATES.forEach((c) => h.addPerson(c.id)); // 每位同学（含注册的）都有账户
+    if (!h.voice) h.setVoice(false, 'NOT_CONFIGURED'); // 上次配置了模型、这次没有：存档里还在等的话直接用模板
     return h;
   }
   let core = freshCore(store ? store.load() : null);
@@ -182,122 +192,75 @@ function createBus(opts = {}) {
       for (const f of feeds) pushFeed(f);
     }, 40);
   }
-  /* ---------- 豚豚说人话：后台改写队列 ---------- */
+  /* ---------- 豚豚说的话：发出前同步交给模型（tt-say） ---------- */
   const ai = opts.ai && opts.ai.client ? opts.ai : null;
   const Say = ai ? require('../ai/features/a2a.js') : null;
   const kit = ai ? require('../ai/kit.js') : null;
-  const SC = Object.assign({}, SAY_DEFAULTS, opts.say || {});
+  const SC = Object.assign(sayDefaults(), opts.say || {});
   const say = {
-    queue: [], inflight: 0, seen: 0, gen: 0, pausedUntil: 0, stopped: null, ctrls: new Set(),
-    stats: { queued: 0, done: 0, unchanged: 0, rejected: 0, failed: 0, dropped: 0, stale: 0, yielded: 0, calls: 0 }
+    gen: 0, inflight: new Map(), pausedUntil: 0, stopped: null,
+    stats: { calls: 0, saig: 0, template: 0, rejected: 0, failed: 0, timeout: 0, skipped: 0 }
   };
-  function limiterIdle() {
-    const lim = ai.client.limiter;
-    if (!lim || typeof lim.stats !== 'function') return true;
-    const st = lim.stats();
-    return !st.active && !st.queued;
-  }
-  function sayEligible(th, m, who) {
-    if (!/^tt:/.test(m.from) || SAY_SKIP.has(m.type) || !m.text || m.text.length > Say.MAX_SAY) return false;
-    if (m.type === 'owner.ask' && m.body && m.body.decision === 'publish') return false; // 发布确认在界面上不显示
-    if (m.type === 'info.reply' && !(m.body && m.body.refused)) return false; // 主人授权说出的信息原样转达，不经模型
-    if (m.type === 'peer.reply' && m.body && m.body.agreed && m.body.kind === 'location') return false; // 对方主人同意说的楼栋级位置由代码填，原样转达
-    if (kit.leaks(m.text).length) return false; // 原话含任何隐私字段 → 不出服务端
-    const one = { log: [m], requester: th.requester, provider: th.provider, asked: th.asked };
-    return who.some((id) => A.visibleLog(one, id).length > 0); // 只改写在线真人看得到的消息
-  }
-  function sayScan() {
-    if (!ai) return;
-    const s = core.state;
-    if (s.seq <= say.seen) return;
-    const fresh = [];
-    s.order.map((id) => s.threads[id]).concat((s.rorder || []).map((id) => s.reqs[id])).forEach((th) => {
-      for (let i = th.log.length - 1; i >= 0; i--) {
-        const n = seqOf(th.log[i].id);
-        if (n <= say.seen) break;
-        fresh.push({ th, m: th.log[i], n });
-      }
-    });
-    say.seen = s.seq;
-    if (say.stopped) return;
-    const who = online();
-    if (!who.length) return;
-    fresh.sort((a, b) => a.n - b.n).forEach((f) => {
-      if (!sayEligible(f.th, f.m, who)) return;
-      say.queue.push({ th: f.th, m: f.m, n: f.n, template: f.m.text, gen: say.gen, pri: f.m.type === 'owner.ask' ? 0 : 1 });
-      say.stats.queued++;
-    });
-    while (say.queue.length > SC.maxBacklog) {
-      let k = say.queue.findIndex((it) => it.pri > 0); // 先丢最旧的普通消息，问主人的话优先保留
-      if (k < 0) k = 0;
-      say.queue.splice(k, 1);
-      say.stats.dropped++;
-    }
-    sayPump();
+  function sayDone(p, r) {
+    const out = core.voiced(p.tid, p.id, r, now());
+    if (r && r.text) say.stats.saig++;
+    else say.stats.template++;
+    return out;
   }
   function sayPump() {
-    if (!ai || say.stopped || say.inflight >= SC.maxInflight) return;
+    if (!ai || closed) return;
+    const list = core.pendingVoice().sort((a, b) => seqOf(a.id) - seqOf(b.id)); // 按对话先后生成
     const t = now();
-    say.queue = say.queue.filter((it) => {
-      const keep = it.gen === say.gen && it.m.text === it.template && t - it.m.ts <= SC.maxAgeMs;
-      if (!keep) say.stats.stale++;
-      return keep;
-    });
-    if (!say.queue.length || t < say.pausedUntil) return;
-    if (!limiterIdle()) { say.stats.yielded++; return; } // 主人自己的请求优先：下个 tick 再看
-    let k = 0;
-    for (let i = 1; i < say.queue.length; i++) {
-      const a = say.queue[i], b = say.queue[k];
-      if (a.pri < b.pri || (a.pri === b.pri && a.n > b.n)) k = i; // 问主人的话优先；同级先改最新的
+    for (const p of list) {
+      if (say.inflight.has(p.id)) continue;
+      // 停用 / 暂停 / 原话含隐私：这句直接用模板（不发给模型）
+      const why = say.stopped || (t < say.pausedUntil ? 'RATE_LIMIT' : kit.leaks(p.text).length ? 'PRIVACY' : p.text.length > Say.MAX_SAY ? 'TOO_LONG' : null);
+      if (why) { say.stats.skipped++; sayDone(p, { why }); continue; }
+      if (say.inflight.size >= SC.maxInflight) continue;
+      sayRun(p);
     }
-    sayRun(say.queue.splice(k, 1)[0]);
   }
-  async function sayRun(it) {
-    say.inflight++;
-    say.stats.calls++;
+  async function sayRun(p) {
     const ctrl = new AbortController();
-    say.ctrls.add(ctrl);
-    const owner = it.m.from.slice(3);
+    const gen = say.gen;
+    say.inflight.set(p.id, ctrl);
+    say.stats.calls++;
+    let res = null;
     try {
       const r = await Say.sayLine(ai.client, {
-        persona: core.personaOf(owner), type: it.m.type, text: it.template,
-        numbers: Say.bodyNumbers(it.m.body), signal: ctrl.signal, timeoutMs: SC.timeoutMs
+        persona: p.persona, type: p.type, text: p.text,
+        numbers: Say.bodyNumbers(p.body), signal: ctrl.signal, timeoutMs: SC.timeoutMs
       });
-      if (it.gen !== say.gen || it.m.text !== it.template) { say.stats.stale++; return; }
-      if (r.text === it.template) { say.stats.unchanged++; return; } // 模型原样返回：不算改写，不打标
-      it.m.text = r.text;
-      it.m.ai = { source: 'saig', model: r.model };
-      say.stats.done++;
-      persistSoon(); // 改写后的话也落库
-      broadcast();
+      res = { text: r.text, model: r.model };
     } catch (e) {
       const code = (e && e.code) || 'INTERNAL';
       if (code === 'BAD_OUTPUT') say.stats.rejected++;
+      else if (code === 'TIMEOUT') say.stats.timeout++;
       else say.stats.failed++;
       if (SAY_PAUSE.has(code)) say.pausedUntil = now() + SC.pauseMs;
-      if (SAY_STOP.has(code)) { say.stopped = code; say.queue = []; }
-      if (code !== 'ABORTED') log(`[a2a] 豚豚改写保留模板：${code}${e && e.detail ? ' ' + e.detail : ''}${SAY_PAUSE.has(code) ? '（后台改写暂停 ' + Math.round(SC.pauseMs / 1000) + ' 秒）' : SAY_STOP.has(code) ? '（后台改写停用到服务重启）' : ''}`);
+      if (SAY_STOP.has(code)) say.stopped = code;
+      res = { why: code };
+      if (code !== 'ABORTED') log(`[a2a] 豚豚这句话用了模板：${code}${e && e.detail ? ' ' + e.detail : ''}${SAY_PAUSE.has(code) ? '（' + Math.round(SC.pauseMs / 1000) + ' 秒内都用模板）' : SAY_STOP.has(code) ? '（停用到服务重启）' : ''}`);
     } finally {
-      say.inflight--;
-      say.ctrls.delete(ctrl);
-      if (!closed) setImmediate(sayPump);
+      say.inflight.delete(p.id);
     }
+    if (gen !== say.gen || closed) return; // 演示数据已重置
+    sayDone(p, res);
   }
   function sayReset() {
     say.gen++;
-    say.queue = [];
-    say.seen = 0;
-    for (const c of say.ctrls) c.abort();
+    for (const c of say.inflight.values()) c.abort();
+    say.inflight.clear();
   }
   function sayStats() {
     const t = now();
-    return Object.assign({ enabled: !!ai, inflight: say.inflight, backlog: say.queue.length, paused: t < say.pausedUntil, stopped: say.stopped }, say.stats);
+    return Object.assign({ enabled: !!ai, mode: 'sync', inflight: say.inflight.size, waiting: ai ? core.pendingVoice().length : 0, paused: t < say.pausedUntil, stopped: say.stopped, timeoutMs: SC.timeoutMs, maxInflight: SC.maxInflight }, say.stats);
   }
   let closed = false;
   const sayTimer = ai ? setInterval(sayPump, SC.pumpMs) : null;
   if (sayTimer && sayTimer.unref) sayTimer.unref();
 
-  function wire() { core.on(() => { try { sayScan(); } catch (e) { log(`[a2a] 改写排队出错：${e && e.message}`); } persistSoon(); broadcast(); }); }
+  function wire() { core.on(() => { persistSoon(); broadcast(); if (ai) setImmediate(() => { try { sayPump(); } catch (e) { log(`[a2a] 豚豚说话排队出错：${e && e.message}`); } }); }); }
   wire();
   persistNow(); // 首次启动：把初始状态写进数据库
 
@@ -319,7 +282,7 @@ function createBus(opts = {}) {
       case 'publish': return core.publish(owner, c.task || {}, t);
       case 'simulate':
         if (!W.get(c.as) || c.as === owner) return { ok: false, error: '模拟发单的同学不合法' };
-        return core.publish(c.as, c.task || {}, t);
+        return core.publish(c.as, c.task || {}, t, { sim: true });
       case 'answer': {
         const a = core.state.asks[c.ask];
         if (!a || a.owner !== owner) return { ok: false, error: '这不是你的决定' };

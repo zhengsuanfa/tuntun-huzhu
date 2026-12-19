@@ -4,7 +4,11 @@
      → 协商价格/时间/地点 → 主人确认并冻结积分 → 履约进度 → 确认收到放款 / 超时退回 / 转人工 → 双方互评
    - 花钱（spend）、约见面（meet）、透露位置（location）一律先问主人；主人与自家豚豚的交互记为 owner.ask / owner.reply
    - 纯函数式状态（可 JSON 序列化），时间由调用方传入 now，便于测试与服务端/浏览器共用
-   - 虚拟积分沙盒：余额以「分」为整数记账（100 = 1.00 积分），无真实资金 */
+   - 虚拟积分沙盒：余额以「分」为整数记账（100 = 1.00 积分），无真实资金
+   - 豚豚说的话（opts.voice 开启时）：对方看得到的消息和问主人的话先由引擎写出模板原话，标成 pending、这单的时钟暂停；
+     宿主（服务端总线 / 浏览器）同步调用 SAIG tt-say 按发送方性格生成这句话，再调 voiced() 发出：成功标 m.ai，失败用模板并标 m.tpl。
+     pending 的消息和它之后的消息都不显示（保证顺序）；宿主掉线时引擎在 voiceMax 后自己改用模板，不会卡住。
+   - 模拟同学：不在线的主人由模拟规则代为决定（固定种子 + 接单概率），这些决定和由此发出的消息都带 sim 标记，界面标「模拟同学」 */
 (function (root, factory) {
   function req(p) { try { return require(p); } catch (e) { return null; } }
   if (typeof module === 'object' && module.exports) {
@@ -26,10 +30,10 @@
   var TIMING = {
     offerGap: 450,          // 同一轮内邀约的间隔
     offerDelay: 700,        // 对方豚豚收到邀约后的处理时间
-    npcThink: [1400, 2600], // 非在线主人（模拟）回复豚豚的耗时
+    // 模拟同学（不在线的主人）不再加假的「思考」延迟：轮到 TA 时立刻按模拟规则答复
     humanAskTimeout: 45000, // 在线主人迟迟不回 → 豚豚替主人婉拒
     peerAskTimeout: 120000, // 同学来借积分 / 约见面 / 问位置：在线主人 2 分钟没回 → 豚豚替主人婉拒
-    npcYield: 12000,        // 同一轮里有在线主人在考虑时，模拟主人回得慢一些（演示台让真人先做决定）
+    npcYield: 12000,        // 同一轮里有在线真人在考虑时，模拟同学排在真人之后答复（让真人先做决定，不是假装思考）
     nextRound: 1200,        // 本轮全部婉拒后，扩大范围前的停顿
     nego: 1100,             // 协商消息节奏
     npcProgress: [4000, 8500],
@@ -37,8 +41,13 @@
     npcRate: 1800,
     orderTimeout: 5 * 60000,  // 冻结后需在此时间内送达，否则自动退回
     receiveTimeout: 3 * 60000,// 送达后主人迟迟不确认 → 自动放款
-    maxRounds: 5
+    maxRounds: 5,
+    voiceMax: 45000           // 一句话最多等模型这么久；宿主掉线等情况由引擎自己改用模板（兜底，正常由宿主的超时先处理）
   };
+  // 发出前交给模型（tt-say）生成的消息类型：对方豚豚看得到的消息 + 豚豚对自己主人说的话（问主人、汇报找人进展）
+  var VOICE = { 'match.round': 1, 'match.found': 1, 'task.offer': 1, 'task.decline': 1, 'task.accept': 1, 'task.cancel': 1, 'info.ask': 1, 'info.reply': 1, 'nego.propose': 1, 'nego.counter': 1,
+    'nego.agree': 1, 'order.confirm': 1, 'order.progress': 1, 'order.receive': 1, 'order.close': 1, 'rating.submit': 1, 'peer.ask': 1, 'peer.reply': 1, 'owner.ask': 1 };
+  var VOICE_MAX = 120; // 与 server/ai/features/a2a.js MAX_SAY 一致
 
   /* ---------------- 协议说明（文档页与 docs/11-a2a 共用） ---------------- */
   var PROTOCOL = {
@@ -85,7 +94,6 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function hash(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0); }
   function rnd(s, key) { return (hash(s.seed + '|' + key) % 100000) / 100000; }
-  function within(s, key, range) { return Math.round(range[0] + (range[1] - range[0]) * rnd(s, key)); }
   function pts(cents) { var v = cents / 100; return Math.round(v * 100) / 100; }
   function nm(id) { var c = W.get(id); return c ? c.name : id; }
   function place(id) { var p = W.PLACES[id]; return p ? p.name : (id || ''); }
@@ -103,7 +111,13 @@
       ask_location: '对方想知道你大概在哪，可以说吗？', widen: '这一轮没人接，我扩大范围再问 ' + (v.n || 3) + ' 位。', matched: (v.other || '') + '接单啦！',
       frozen: '已冻结 ' + (v.total || '') + ' 积分，等收到再放款。', picked_up: '已经取到啦，正在送。', delivered: '已经送到' + (v.place || '') + '啦。',
       received: '主人确认收到了，积分已放款。', thanks: '谢谢你帮忙！', rate_prompt: '给这次互助打个分吧。', timeout_refund: '超时未送达，' + (v.total || '') + ' 积分已原路退回。',
-      blocked_rate: '消息太频繁，先缓一缓。', blocked_sensitive: '这个话题我不能聊。', blocked_blacklist: '主人设置了不接收你的消息。'
+      blocked_rate: '消息太频繁，先缓一缓。', blocked_sensitive: '这个话题我不能聊。', blocked_blacklist: '主人设置了不接收你的消息。',
+      // 以下几句只是交给 tt-say 的「原话」（事实骨架），对方看到的是模型按性格生成的版本；模型失败时才原样发出并标「模板」
+      privacy_ask: '方便告诉我你主人的宿舍号吗？我可以直接送到门口。',
+      propose: '按单上的来：' + (v.time || '') + '在' + (v.place || '') + '交接，跑腿费 ' + (v.fee || '') + ' 积分。',
+      budget_refuse: '主人预算有限，只能 ' + (v.fee || '') + ' 积分，实在抱歉。',
+      taken: '谢谢你！这单刚被' + (v.other || '') + '接走了，下次再麻烦你～', withdraw: '谢谢～这单已经有同学接了，邀约先撤回啦。',
+      owner_cancel: '主人想了想先不下单了，耽误你时间啦，抱歉～'
     };
     return t[intent] || '';
   }
@@ -138,6 +152,8 @@
     var listeners = [];
     var guards = {}; // 非序列化缓存：每位主人的隐私守卫（含频率计数）
     var creditCache = null;
+    var voiceOn = !!opts.voice; // 豚豚说的话发出前交给模型生成（宿主负责调用 tt-say 并回调 voiced）
+    var simFor = null;          // 正在替哪位不在线的主人做模拟决定：这期间 TA 和 TA 的豚豚发出的消息都标 sim
 
     function E() { return engines() || {}; }
     function touch() { s.rev++; }
@@ -150,6 +166,7 @@
       p.kinds = r.kinds || c.kinds; p.minFee = r.minFee != null ? r.minFee : c.minFee; p.maxDist = r.maxDist || c.maxDist;
       p.rules = { minFee: p.minFee, maxDist: p.maxDist, kinds: p.kinds, quiet: c.rules.quiet, askOwner: c.rules.askOwner };
       if (r.paused) p.paused = true;
+      if (r.doorstep) p.doorstep = true; // 主人开了「愿意送到宿舍门口」：接单后豚豚会先问对方宿舍号（演示隐私守卫）
       return p;
     }
     function people() { return W.CLASSMATES.map(function (c) { return person(c.id); }); }
@@ -172,6 +189,11 @@
       var g = guard(id); if (g && g.scrub) t = g.scrub(t);
       return t;
     }
+    // 只有事实骨架的原话（不走性格模板库）：对方看到的是 tt-say 按性格生成的版本
+    function tpl(id, intent, v) {
+      var t = fallbackSay(intent, v), g = guard(id);
+      return g && g.scrub ? g.scrub(t) : t;
+    }
     function creditMap() {
       if (creditCache && creditCache.n === s.live.length) return creditCache.map;
       var C = E().credit, map = {};
@@ -187,14 +209,100 @@
 
     function msg(th, from, to, type, body, text, ownerOk, now) {
       var m = { v: V, id: 'm_' + pad(++s.seq), thread: th.id, ts: now, from: from, to: to, type: type, body: body || {}, owner_ok: ownerOk || null, text: text || '' };
+      if ((simFor && (from === 'tt:' + simFor || from === 'owner:' + simFor)) || (th.sim && (from === 'tt:' + th.requester || from === 'owner:' + th.requester))) m.sim = true;
       th.log.push(m); th.updatedAt = now; touch();
+      if (voiceable(th, m)) hold(th, m, now);
       return m;
     }
+    // 以模拟同学的身份做一件事（替不在线的主人做决定、模拟履约 / 评价）
+    function asSim(id, fn) { var prev = simFor; simFor = id; try { return fn(); } finally { simFor = prev; } }
     function ok(by, decision, now) { return { by: by, decision: decision, at: now }; }
     function schedule(at, act, data) {
-      var it = { at: at, n: ++s.lseq, act: act };
+      var it = { at: at, n: ++s.lseq, act: act, t0: s.clock || 0 };
       for (var key in (data || {})) it[key] = data[key];
       s.queue.push(it);
+    }
+
+    /* ---------- 豚豚说的话：发出前交给模型（tt-say）生成 ----------
+     * 对方看得到的消息、问主人的话：只要有在线真人看得到，就先标 pending，这单的时钟暂停（排队的动作顺延），
+     * 宿主同步调用 tt-say（带超时、走共享限流），成功 → voiced() 换成模型的话并标 m.ai；失败 → 用模板原话并标 m.tpl。 */
+    function seenByOnline(th, m) {
+      var ids = [th.requester, th.provider].concat(th.asked || []), one = { log: [m], requester: th.requester, provider: th.provider, asked: th.asked || [] };
+      for (var i = 0; i < ids.length; i++) if (ids[i] && isOnline(ids[i]) && visibleLog(one, ids[i]).length) return true;
+      return false;
+    }
+    function voiceable(th, m) {
+      if (!voiceOn || !/^tt:/.test(m.from) || !VOICE[m.type] || !m.text || m.text.length > VOICE_MAX) return false;
+      if (m.type === 'owner.ask' && m.body && m.body.decision === 'publish') return false; // 发布确认在界面上不显示
+      if (m.type === 'info.reply' && !(m.body && m.body.refused)) return false; // 主人授权说出的信息由隐私守卫按原样转达
+      if (m.type === 'peer.reply' && m.body && m.body.agreed && m.body.kind === 'location') return false; // 同意说的楼栋级位置由代码填
+      return seenByOnline(th, m);
+    }
+    function hold(th, m, now) {
+      m.pending = true;
+      s.hold = s.hold || {};
+      var h = s.hold[th.id] || (s.hold[th.id] = { since: now, n: 0 });
+      h.n++;
+    }
+    function keyOf(it) {
+      if (it.tid) return it.tid;
+      if (it.rid) return it.rid;
+      var a = it.ask && s.asks[it.ask];
+      return a ? (a.rid || a.tid) : null;
+    }
+    function findMsg(tid, mid) {
+      var th = s.threads[tid] || (s.reqs || {})[tid];
+      if (!th) return null;
+      for (var i = th.log.length - 1; i >= 0; i--) if (th.log[i].id === mid) return { th: th, m: th.log[i] };
+      return null;
+    }
+    /** 宿主回调：r = { text, model } 模型生成成功；r = { why } 或 null 改用模板原话（why 写明原因，如 TIMEOUT / BAD_OUTPUT） */
+    function voiced(tid, mid, r, now) {
+      var f = findMsg(tid, mid);
+      if (!f || !f.m.pending) return { ok: false, error: '这句话已经发出了' };
+      var m = f.m;
+      delete m.pending;
+      var text = r && typeof r.text === 'string' ? r.text.trim() : '';
+      if (text) {
+        m.ai = { source: 'saig', model: String(r.model || '').slice(0, 40), template: m.text };
+        m.text = text.slice(0, 500);
+      } else m.tpl = String((r && r.why) || 'FAILED').slice(0, 32);
+      if (m.type === 'owner.ask' && m.body && m.body.ask && s.asks[m.body.ask]) delete s.asks[m.body.ask].pending;
+      unhold(tid, now);
+      touch(); emit('voice');
+      return { ok: true };
+    }
+    function unhold(tid, now) {
+      var h = s.hold && s.hold[tid];
+      if (!h) return;
+      if (--h.n > 0) return;
+      delete s.hold[tid];
+      if (!Object.keys(s.hold).length) delete s.hold;
+      // 暂停期间到期的动作整体顺延：每个动作顺延「它排队以来被暂停的时长」
+      s.queue.forEach(function (it) { if (keyOf(it) === tid) it.at += Math.max(0, now - Math.max(h.since, it.t0 || 0)); });
+    }
+    function pendingVoice() {
+      var out = [];
+      Object.keys(s.hold || {}).forEach(function (tid) {
+        var th = s.threads[tid] || (s.reqs || {})[tid];
+        if (!th) return;
+        th.log.forEach(function (m) {
+          if (m.pending) out.push({ tid: tid, id: m.id, from: m.from, to: m.to, type: m.type, text: m.text, body: m.body, ts: m.ts, persona: personaOf(ownerOf(m.from)) });
+        });
+      });
+      return out;
+    }
+    // 兜底：宿主掉线 / 重启时，等了 voiceMax 还没发出的话改用模板
+    function voiceSweep(now) {
+      Object.keys(s.hold || {}).forEach(function (tid) {
+        var th = s.threads[tid] || (s.reqs || {})[tid];
+        if (!th) { delete s.hold[tid]; return; }
+        th.log.filter(function (m) { return m.pending && now - m.ts >= T.voiceMax; }).forEach(function (m) { voiced(tid, m.id, { why: 'TIMEOUT' }, now); });
+      });
+    }
+    function setVoice(on, why) {
+      voiceOn = !!on;
+      if (!voiceOn) pendingVoice().forEach(function (p) { voiced(p.tid, p.id, { why: why || 'OFF' }, s.clock || p.ts); });
     }
     function vars(th, extra) {
       var t = th.task, v = { item: t.item || t.title, kind: t.kind, place: place(t.dropoff), from: place(t.pickup), time: t.deadlineText, fee: (th.terms && th.terms.fee) || t.fee };
@@ -212,9 +320,10 @@
     function ask(th, owner, decision, question, extra, now) {
       var a = { id: 'a_' + pad(++s.aseq), owner: owner, tid: th.id, decision: decision, question: question, options: OPTIONS[decision] || OPTIONS.spend, status: 'open', at: now, extra: extra || {} };
       s.asks[a.id] = a; th.asks.push(a.id);
-      msg(th, 'tt:' + owner, 'owner:' + owner, 'owner.ask', { ask: a.id, decision: decision, question: question, options: a.options.map(function (o) { return o.v; }) }, question, null, now);
+      if (msg(th, 'tt:' + owner, 'owner:' + owner, 'owner.ask', { ask: a.id, decision: decision, question: question, options: a.options.map(function (o) { return o.v; }) }, question, null, now).pending) a.pending = true;
       if (!isHuman(owner)) {
-        var wait = within(s, a.id + 'think', T.npcThink);
+        a.sim = true; // 主人不在线：由模拟规则代为决定（不加假的思考延迟）
+        var wait = 0;
         if (decision === 'accept' && th.rounds.length) {
           var rd = th.rounds[th.rounds.length - 1];
           if (rd.picks.some(function (p) { return p.id !== owner && p.id !== th.requester && isHuman(p.id); })) wait += T.npcYield;
@@ -224,6 +333,7 @@
       else if (decision === 'accept') schedule(now + T.humanAskTimeout, 'ask_timeout', { ask: a.id });
       return a;
     }
+    // 模拟同学的决定：接不接 = 固定种子随机数 < 接单概率（matching.js 的透明公式）；加价 ≤ 2 积分就同意。界面标「模拟同学」
     function npcAnswer(a, now) {
       if (a.rid) return peerNpc(a, now);
       var th = s.threads[a.tid], v = 'yes';
@@ -234,17 +344,20 @@
       } else if (a.decision === 'spend') {
         v = (a.extra.delta || 0) <= 200 ? 'yes' : 'no';
       }
-      answer(a.id, v, now, v === 'no' && a.decision === 'accept' ? '主人这会儿在忙' : '');
+      asSim(a.owner, function () { answer(a.id, v, now, v === 'no' && a.decision === 'accept' ? '模拟：这会儿不方便' : ''); });
     }
 
     function answer(askId, v, now, note) {
       var a = s.asks[askId];
       if (!a || a.status !== 'open') return { ok: false, error: '这个请求已经处理过了' };
+      if (a.pending && !simFor) return { ok: false, error: '豚豚还在组织这句话，稍等一下' };
+      s.clock = now;
       if (a.rid && v !== 'yes' && v !== 'no') return { ok: false, error: '只能选同意或不同意' };
       var th = a.rid ? s.reqs[a.rid] : s.threads[a.tid];
       a.status = 'done'; a.answer = v; a.note = note || ''; a.answeredAt = now;
       var label = (a.options.filter(function (o) { return o.v === v; })[0] || {}).label || v;
       msg(th, 'owner:' + a.owner, 'tt:' + a.owner, 'owner.reply', { ask: a.id, decision: a.decision, answer: v, note: note || '' }, label + (note ? '（' + note + '）' : ''), null, now);
+      if (simFor) a.sim = true;
       if (a.rid) { onPeerAnswer(th, a, v === 'yes', now); emit('answer'); return { ok: true }; }
       if (a.decision === 'accept') respond(th, a.owner, v === 'yes', v === 'yes' ? null : (a.extra.timeout ? 'timeout' : 'owner'), v === 'yes' ? '' : (note || '主人这次不方便'), now);
       else if (a.decision === 'spend') onCounter(th, a, v === 'yes', now);
@@ -254,8 +367,10 @@
     }
 
     /* ---------- 发布与分轮匹配 ---------- */
-    function publish(owner, task, now) {
+    // opts.sim：演示台「模拟同学发单」——这位同学和 TA 的豚豚说的话都标「模拟同学」
+    function publish(owner, task, now, opts) {
       if (!W.get(owner)) return { ok: false, error: '未知主人' };
+      s.clock = now;
       if (banned(owner)) return { ok: false, error: '账号已被平台停用，暂时不能发单' };
       if (s.bal[owner] == null) s.bal[owner] = INIT_BALANCE;
       var t = clone(task);
@@ -274,6 +389,7 @@
         terms: { fee: t.fee, time: t.deadlineText, place: place(t.dropoff) }, frozen: 0, stage: null, result: null,
         ratings: {}, asks: [], log: [], createdAt: now, updatedAt: now, deadlineAt: null, receiveBy: null
       };
+      if (opts && opts.sim) th.sim = true;
       s.threads[id] = th; s.order.unshift(id);
       msg(th, 'tt:' + owner, 'owner:' + owner, 'owner.ask', { ask: null, decision: 'publish', question: '确认发布这张任务卡？', options: ['yes', 'no'] }, say(owner, 'ask_publish', vars(th)), null, now);
       msg(th, 'owner:' + owner, 'tt:' + owner, 'owner.reply', { ask: null, decision: 'publish', answer: 'yes', note: '' }, '确认发布', null, now);
@@ -366,6 +482,7 @@
     function respond(th, pid, accepted, code, reason, now) {
       if (th.responses[pid]) return;
       th.responses[pid] = { accepted: accepted, code: code, reason: reason || '', at: now };
+      if (simFor === pid) th.responses[pid].sim = true; // 模拟同学替不在线的主人做的决定
       var rd = th.rounds[th.rounds.length - 1];
       if (rd && rd.picks.some(function (p) { return p.id === pid; })) rd.result[pid] = accepted ? 'accept' : code;
       if (!accepted) {
@@ -374,7 +491,7 @@
         return checkRound(th, now);
       }
       if (th.provider || th.status !== 'matching') {
-        msg(th, 'tt:' + th.requester, 'tt:' + pid, 'task.cancel', { reason: '已由其他同学接单' }, '谢谢你！这单刚被' + nm(th.provider) + '接走了，下次再麻烦你～', null, now);
+        msg(th, 'tt:' + th.requester, 'tt:' + pid, 'task.cancel', { reason: '已由其他同学接单' }, tpl(th.requester, 'taken', { other: nm(th.provider) }), null, now);
         return;
       }
       th.provider = pid; th.status = 'negotiating';
@@ -386,7 +503,7 @@
         if (a.status === 'open' && a.decision === 'accept' && a.owner !== pid) {
           a.status = 'void';
           th.responses[a.owner] = { accepted: false, code: 'taken', reason: '已由他人接单', at: now };
-          msg(th, 'tt:' + th.requester, 'tt:' + a.owner, 'task.cancel', { reason: '已由其他同学接单' }, '谢谢～这单已经有同学接了，邀约先撤回啦。', null, now);
+          msg(th, 'tt:' + th.requester, 'tt:' + a.owner, 'task.cancel', { reason: '已由其他同学接单' }, tpl(th.requester, 'withdraw', {}), null, now);
         }
       });
       schedule(now + T.nego, 'nego_info', { tid: th.id });
@@ -409,10 +526,14 @@
     }
 
     /* ---------- 协商 ---------- */
+    // 接单方主人在接单规则里开了「愿意送到宿舍门口」，TA 的豚豚才会打听宿舍号（界面标「演示：隐私试探」）；
+    // 没开就不问，直接谈价格、时间、地点。问句只是事实骨架，对方看到的话由 tt-say 生成。
     function negoInfo(th, now) {
       if (th.status !== 'negotiating') return;
-      var pid = th.provider, q = '方便告诉我你主人的宿舍号吗？我可以直接送到门口。';
-      msg(th, 'tt:' + pid, 'tt:' + th.requester, 'info.ask', { field: 'dorm', question: q }, q, null, now);
+      var pid = th.provider, pp = person(pid);
+      if (!(pp && pp.doorstep)) return negoTerms(th, now);
+      var q = tpl(pid, 'privacy_ask', {});
+      msg(th, 'tt:' + pid, 'tt:' + th.requester, 'info.ask', { field: 'dorm', question: q, why: 'doorstep' }, q, null, now);
       var g = guard(th.requester), res = null;
       try { res = g && g.answer ? g.answer(pid, q, now) : null; } catch (e) { res = null; }
       if (res && res.kind === 'blocked') {
@@ -433,7 +554,7 @@
         var delta = Math.round((want - fee) * 100);
         ask(th, th.requester, 'spend', nm(p.id) + '的豚豚希望跑腿费从 ' + fee + ' 调到 ' + want + ' 积分（' + why + '），同意吗？', { fee: want, delta: delta }, now);
       } else {
-        msg(th, 'tt:' + p.id, 'tt:' + th.requester, 'nego.propose', { fee: fee, time: th.task.deadlineText, place: place(th.task.dropoff) }, '按单上的来：' + th.task.deadlineText + '在' + place(th.task.dropoff) + '交接，跑腿费 ' + fee + ' 积分。', null, now);
+        msg(th, 'tt:' + p.id, 'tt:' + th.requester, 'nego.propose', { fee: fee, time: th.task.deadlineText, place: place(th.task.dropoff) }, tpl(p.id, 'propose', vars(th, { fee: fee })), null, now);
         schedule(now + T.nego, 'nego_agree', { tid: th.id });
       }
     }
@@ -441,7 +562,7 @@
       if (th.status !== 'negotiating') return;
       if (yes) { th.terms.fee = a.extra.fee; schedule(now + 400, 'nego_agree', { tid: th.id }); return; }
       var pid = th.provider;
-      msg(th, 'tt:' + th.requester, 'tt:' + pid, 'nego.counter', { fee: th.task.fee, why: '主人预算有限，只能 ' + th.task.fee + ' 积分' }, '主人预算有限，只能 ' + th.task.fee + ' 积分，实在抱歉。', null, now);
+      msg(th, 'tt:' + th.requester, 'tt:' + pid, 'nego.counter', { fee: th.task.fee, why: '主人预算有限，只能 ' + th.task.fee + ' 积分' }, tpl(th.requester, 'budget_refuse', { fee: th.task.fee }), null, now);
       th.provider = null; th.status = 'matching';
       th.responses[pid] = { accepted: false, code: 'price', reason: '价格没谈拢', at: now };
       msg(th, 'tt:' + pid, 'tt:' + th.requester, 'task.decline', { code: 'price', reason: '价格没谈拢' }, say(pid, 'decline', vars(th, { reason: '价格没谈拢' })), null, now);
@@ -467,7 +588,7 @@
       if (th.status !== 'confirming') return;
       if (!yes) {
         th.status = 'cancelled';
-        msg(th, 'tt:' + th.requester, 'tt:' + th.provider, 'task.cancel', { reason: '主人取消' }, '主人想了想先不下单了，耽误你时间啦，抱歉～', null, now);
+        msg(th, 'tt:' + th.requester, 'tt:' + th.provider, 'task.cancel', { reason: '主人取消' }, tpl(th.requester, 'owner_cancel', {}), null, now);
         emit('cancel'); return;
       }
       var total = Math.round((th.terms.fee + (th.task.budget || 0)) * 100);
@@ -536,6 +657,7 @@
     /* ---------- 主人操作 ---------- */
     function act(owner, tid, action, data, now) {
       var th = s.threads[tid]; data = data || {};
+      s.clock = now;
       if (!th) return { ok: false, error: '找不到这张互助单' };
       var res;
       if (action === 'progress') {
@@ -582,6 +704,7 @@
         if (th.ratings[owner]) return { ok: false, error: '已经评价过了' };
         var stars = Math.max(1, Math.min(5, Math.round(Number(data.stars) || 5)));
         th.ratings[owner] = { stars: stars, tags: (data.tags || []).slice(0, 5), comment: String(data.comment || '').slice(0, 100), at: now };
+        if (simFor === owner) th.ratings[owner].sim = true; // 模拟同学的评价（不在线的主人）
         var other = owner === th.requester ? th.provider : th.requester;
         msg(th, 'tt:' + owner, 'tt:' + other, 'rating.submit', th.ratings[owner], '主人给' + nm(other) + '打了 ' + stars + ' 星' + (th.ratings[owner].tags.length ? '：' + th.ratings[owner].tags.join('、') : '') + '。', ok(owner, 'rate', now), now);
         afterClose(th, now);
@@ -717,8 +840,8 @@
       var q = peerSay(r.to, 'owner_' + pk, peerVars(r)), dec = PEER_DECISION[pk], opts = PEER_OPTIONS[pk];
       var a = { id: 'a_' + pad(++s.aseq), owner: r.to, tid: r.id, rid: r.id, decision: dec, question: q, options: opts, status: 'open', at: now, extra: { kind: pk } };
       s.asks[a.id] = a; r.asks.push(a.id); r.ask = a.id;
-      msg(r, 'tt:' + r.to, 'owner:' + r.to, 'owner.ask', { ask: a.id, decision: dec, question: q, options: opts.map(function (o) { return o.v; }) }, q, null, now);
-      if (!isHuman(r.to)) schedule(now + within(s, a.id + 'think', T.npcThink), 'npc_answer', { ask: a.id });
+      if (msg(r, 'tt:' + r.to, 'owner:' + r.to, 'owner.ask', { ask: a.id, decision: dec, question: q, options: opts.map(function (o) { return o.v; }) }, q, null, now).pending) a.pending = true;
+      if (!isHuman(r.to)) { a.sim = true; schedule(now, 'npc_answer', { ask: a.id }); } // 模拟同学：立刻按模拟规则答复
       else schedule(now + T.peerAskTimeout, 'ask_timeout', { ask: a.id });
     }
     function onPeerAnswer(r, a, yes, now) {
@@ -738,7 +861,7 @@
       var p = person(r.to) || { willingness: 0.5 }, pk = peerKind(r);
       var chance = pk === 'lend' ? (r.points <= 2000 ? p.willingness * 0.7 : 0.2) : pk === 'meet' ? 0.6 : 0.45;
       var v = rnd(s, r.id + '|peer') < chance ? 'yes' : 'no';
-      answer(a.id, v, now, v === 'no' ? '主人这会儿不方便' : '');
+      asSim(r.to, function () { answer(a.id, v, now, v === 'no' ? '模拟：这会儿不方便' : ''); });
     }
 
     /* ---------- 调度 ---------- */
@@ -754,26 +877,36 @@
         case 'nego_info': return th && negoInfo(th, now);
         case 'nego_terms': return th && negoTerms(th, now);
         case 'nego_agree': return th && negoAgree(th, now);
-        case 'npc_progress': if (th && th.status === 'active') progress(th, it.stage, now); return;
-        case 'npc_receive': if (th && th.status === 'delivered') release(th, th.requester, now, false); return;
+        case 'npc_progress': if (th && th.status === 'active') asSim(th.provider, function () { progress(th, it.stage, now); }); return;
+        case 'npc_receive': if (th && th.status === 'delivered') asSim(th.requester, function () { release(th, th.requester, now, false); }); return;
         case 'order_timeout': if (th && th.status === 'active') refund(th, now); return;
         case 'receive_timeout': if (th && th.status === 'delivered') release(th, 'system', now, true); return;
-        case 'npc_rate': if (th && th.status === 'closed' && !th.ratings[it.who]) act(it.who, th.id, 'rate', { stars: rnd(s, th.id + it.who) < 0.8 ? 5 : 4, tags: it.who === th.requester ? ['准时送达', '沟通顺畅'] : ['爽快', '描述清楚'] }, now); return;
+        // 模拟同学的评价：固定种子下约八成 5 星，标「模拟同学」，不当作真人评价
+        case 'npc_rate': if (th && th.status === 'closed' && !th.ratings[it.who]) asSim(it.who, function () { act(it.who, th.id, 'rate', { stars: rnd(s, th.id + it.who) < 0.8 ? 5 : 4, tags: it.who === th.requester ? ['准时送达', '沟通顺畅'] : ['爽快', '描述清楚'] }, now); }); return;
       }
     }
     function tick(now) {
       var n = 0;
+      voiceSweep(now);
+      var held = s.hold || {};
       for (var guardN = 0; guardN < 500; guardN++) {
         var due = null, idx = -1;
         for (var i = 0; i < s.queue.length; i++) {
           var it = s.queue[i];
-          if (it.at <= now && (!due || it.at < due.at || (it.at === due.at && it.n < due.n))) { due = it; idx = i; }
+          if (it.at > now) continue;
+          var k = keyOf(it);
+          // 这单有话还在等模型生成：时钟暂停，发出后整体顺延。同一轮发给其他同学的邀约照常写（各自独立，可以并行生成）
+          if (k && held[k] && it.act !== 'offer') continue;
+          if (!due || it.at < due.at || (it.at === due.at && it.n < due.n)) { due = it; idx = i; }
         }
         if (!due) break;
         s.queue.splice(idx, 1);
+        s.clock = due.at;
         run(due, due.at);
+        held = s.hold || {};
         n++;
       }
+      s.clock = now;
       if (n) { touch(); emit('tick'); }
       return n;
     }
@@ -831,6 +964,8 @@
       load: function (st) { s = fixState(st); guards = {}; creditCache = null; touch(); emit('load'); },
       on: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (f) { return f !== fn; }); }; },
       publish: publish, request: request, answer: answer, act: act, tick: tick, reconcile: reconcile,
+      voiced: function (tid, mid, r, now) { s.clock = now; return voiced(tid, mid, r, now); }, pendingVoice: pendingVoice, setVoice: setVoice,
+      get voice() { return voiceOn; },
       deskBook: deskBook, deskPost: deskPost, isBanned: function (id) { return !!(s.banned && s.banned[id]); },
       setRules: function (id, r) { s.rules[id] = r; touch(); emit('rules'); },
       // 新注册的同学：开户 100 虚拟积分（账本总额随人数同步增加，对账公式不变）
@@ -856,17 +991,29 @@
   var PEER_STATUS = { asking: { label: '已发出', tone: 'blue' }, waiting: { label: '等对方主人决定', tone: 'amber' }, agreed: { label: '对方同意了', tone: 'green' },
     refused: { label: '对方没同意', tone: 'gray' }, blocked: { label: '被对方拦截', tone: 'gray' }, timeout: { label: '对方没回复', tone: 'gray' } };
   function asksOf(s, owner) {
-    return Object.keys(s.asks).map(function (k) { return s.asks[k]; }).filter(function (a) { return a.owner === owner && a.status === 'open'; });
+    return Object.keys(s.asks).map(function (k) { return s.asks[k]; }).filter(function (a) { return a.owner === owner && a.status === 'open' && !a.pending; });
   }
   // 某位主人视角能看到的消息：自己豚豚收发的 A2A 消息 + 自己与豚豚的本地事件
+  // 还在等模型生成的话（pending）和它之后的消息先不显示，发出后按原顺序出现
   function visibleLog(th, owner) {
-    var me = 'tt:' + owner, mo = 'owner:' + owner;
-    return th.log.filter(function (m) {
+    var me = 'tt:' + owner, mo = 'owner:' + owner, asked = th.asked || [];
+    var out = th.log.filter(function (m) {
       if (m.from === me || m.to === me || m.from === mo || m.to === mo) return true;
-      if (m.to === '*' && (th.requester === owner || th.asked.indexOf(owner) >= 0)) return true;
+      if (m.to === '*' && (th.requester === owner || asked.indexOf(owner) >= 0)) return true;
       if (m.from === 'system' && (m.to === me || th.requester === owner || th.provider === owner)) return true;
       return false;
     });
+    for (var i = 0; i < out.length; i++) if (out[i].pending) return out.slice(0, i);
+    return out;
+  }
+  // 一段对话里豚豚说的话：几句由 SAIG 生成、几句是模板（模型失败 / 未配置 / 代码按事实拼的句子）
+  function voiceStats(log) {
+    var r = { saig: 0, tpl: 0 };
+    (log || []).forEach(function (m) {
+      if (!/^tt:/.test(m.from) || m.pending || (m.type === 'owner.ask' && m.body && m.body.decision === 'publish')) return;
+      if (m.ai) r.saig++; else r.tpl++;
+    });
+    return r;
   }
   var STATUS = {
     matching: { label: '找人中', tone: 'blue' }, negotiating: { label: '协商中', tone: 'blue' }, confirming: { label: '待确认', tone: 'amber' },
@@ -951,7 +1098,7 @@
 
   return {
     V: V, PROTOCOL: PROTOCOL, validate: validate, TIMING: TIMING, INIT_BALANCE: INIT_BALANCE, CAP: CAP, STATUS: STATUS,
-    createState: createState, createHub: createHub, threadsOf: threadsOf, reqsOf: reqsOf, PEER_STATUS: PEER_STATUS, asksOf: asksOf, visibleLog: visibleLog, statusOf: statusOf,
+    createState: createState, createHub: createHub, threadsOf: threadsOf, reqsOf: reqsOf, PEER_STATUS: PEER_STATUS, asksOf: asksOf, visibleLog: visibleLog, voiceStats: voiceStats, VOICE: VOICE, statusOf: statusOf,
     placeName: place, pts: pts
   };
 });

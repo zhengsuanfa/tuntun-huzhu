@@ -1,4 +1,7 @@
-/* 豚豚 · 一句话 → 任务卡（规则解析；SAIG 模型可用时由后端结构化输出覆盖，再经本模块校验）
+/* 豚豚 · 示例句子 + 规则版「一句话 → 任务卡」（只用于测试数据，不参与产品里的任何判断）
+   产品运行时只用到 EXAMPLES（发单页的示例句子、演示台「模拟同学发单」说的那句话）；
+   主人说的每一句话都由 SAIG 的 /api/ai/tt-understand 理解，服务端和页面都不调用这里的 parse() / normalize()。
+   parse() / normalize() 只给单元测试（tests/*.test.js）和本地模拟模型（scripts/mock-llm/，npm run dev:mock）造确定性的任务卡。
    输出 task：{ kind, title, item, pickup, dropoff, deadlineMin, deadlineText, fee, budget, note }
    约束：交接地点只能是校园公共地点（不会送到宿舍门口）；金额一律按虚拟积分；单笔（跑腿费+代垫）≤ 50 积分 */
 (function (root, factory) {

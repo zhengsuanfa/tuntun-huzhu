@@ -179,6 +179,13 @@ const MIGRATIONS = [
       ALTER TABLE ledger_v2 RENAME TO ledger;
       CREATE INDEX idx_ledger_thread ON ledger(thread_id);
     `
+  },
+  {
+    version: 3,
+    name: '豚豚说的话由模型生成：消息记下来源标记（pending 等模型 / tpl 用了模板及原因 / sim 模拟同学）',
+    sql: `
+      ALTER TABLE messages ADD COLUMN flags TEXT;
+    `
   }
 ];
 

@@ -306,6 +306,7 @@
   }
   function acceptChance(task, person, opts) { return evaluate(task, person, opts).chance; }
 
+  // 模拟同学的婉拒说法（没有明显不合适的因子时，按种子挑一句）：只用于离线模拟，界面一律标「模拟」，不当作真人回复
   var DECLINE_SOFT = ['在赶作业，这次先不接', '临时有事，下次再帮', '刚回宿舍，想歇一会儿', '在排练，腾不开手', '室友约了一起自习'];
   function declineReason(it, task, seedKey) {
     var f = it.factors;
