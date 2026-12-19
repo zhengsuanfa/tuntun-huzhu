@@ -1,0 +1,13 @@
+# Netlify 线上版：静态页面（单机模式）+ 模型接口函数 /api/ai/*（密钥在站点环境变量里）
+[build]
+  publish = "."
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/ai/*"
+  to = "/.netlify/functions/ai/:splat"
+  status = 200
+  force = true

@@ -160,6 +160,15 @@
     hub.localWhy = why; // file | static | timeout | offline
     startLocal();
     if (why === 'timeout' || why === 'offline') revive();
+    if (why === 'static') probeAi();
+  }
+  // 线上静态版（Netlify）：没有常驻服务端，但 /api/ai/* 由云函数提供 —— 探到已配置就让模型照常可用
+  function probeAi() {
+    fetch('/api/ai/health', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!(j && j.ok && j.configured)) return;
+      hub.ai = j; hub.aiDirect = true;
+      if (TT.render) TT.render();
+    }).catch(function () {});
   }
 
   /* ---------- 账号（服务模式）----------
@@ -207,7 +216,7 @@
   };
   // 模型为什么没用上（界面在「规则模板」旁边说明原因）
   hub.aiWhyNot = function () {
-    if (hub.mode === 'local') return hub.localWhy === 'file' || hub.localWhy === 'static' ? '单机模式没有服务端，接不了模型' : '暂时没连上服务端，连上后会自动切回';
+    if (hub.mode === 'local' && !hub.aiDirect) return hub.localWhy === 'file' || hub.localWhy === 'static' ? '单机模式没有服务端，接不了模型' : '暂时没连上服务端，连上后会自动切回';
     if (!(hub.ai && hub.ai.configured)) return '服务端没配置模型密钥';
     var s = hub.aiStatus;
     if (s && !s.ok) return '模型这次没答上（' + String(s.message || s.code || '出错').slice(0, 24) + '）';
@@ -220,7 +229,7 @@
    * hub.aiCall(path, body) → Promise<结果对象 | null>；未配置、网络错误、校验不过都返回 null，调用方回落到规则/模板版本
    * hub.aiStatus          最近一次调用的状态 { path, ok, code, message, at }（界面可提示「模型暂不可用，已用规则版本」）
    */
-  hub.aiOn = function () { return hub.mode === 'server' && !!(hub.ai && hub.ai.configured); };
+  hub.aiOn = function () { return (hub.mode === 'server' || hub.aiDirect === true) && !!(hub.ai && hub.ai.configured); };
   hub.aiStatus = null;
   hub.aiCall = function (path, body) {
     if (!hub.aiOn()) return Promise.resolve(null);
