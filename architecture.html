@@ -270,9 +270,9 @@
     <div class="kpi"><b>0</b><span>个运行时依赖</span></div>
     <div class="kpi"><b>19</b><span>种 A2A 消息 · 10 个信封字段</span></div>
     <div class="kpi"><b>14</b><span>个模型接口（覆盖 #11–#16）</span></div>
-    <div class="kpi"><b>12</b><span>张数据表 + 迁移记录</span></div>
-    <div class="kpi"><b>243</b><span>个单元与集成测试</span></div>
-    <div class="kpi"><b>40</b><span>项浏览器端到端检查</span></div>
+    <div class="kpi"><b>13</b><span>张数据表 + 迁移记录</span></div>
+    <div class="kpi"><b>255</b><span>个单元与集成测试</span></div>
+    <div class="kpi"><b>47</b><span>项浏览器端到端检查</span></div>
   </div>
 
   <div class="summary">
@@ -341,7 +341,7 @@
           <div>
             <div class="boxes boxes--3">
               <div class="box"><h4>账号与运维</h4><p><code>users</code> <code>sessions</code> <code>audit_log</code> <code>ai_calls</code> <code>settings</code></p></div>
-              <div class="box"><h4>互助单与积分</h4><p><code>threads</code> <code>messages</code> <code>asks</code> <code>ledger</code> <code>balances</code> <code>hub_meta</code></p></div>
+              <div class="box"><h4>互助单与积分</h4><p><code>threads</code> <code>messages</code> <code>asks</code> <code>peer_requests</code> <code>ledger</code> <code>balances</code> <code>hub_meta</code></p></div>
               <div class="box"><h4>#13 担保台与备份</h4><p><code>escrow_state</code>；<code>data/backups/</code>（VACUUM INTO 一致性快照）</p></div>
             </div>
             <div class="chips"><span class="chip">单机模式（没有服务端）：同一份引擎在浏览器里跑，数据存 <code>localStorage</code></span></div>
@@ -354,7 +354,7 @@
           <h3>共享业务核心 <code style="font-size:12px">src/core/</code></h3>
           <small>UMD 模块，浏览器和 Node 加载的是同一份文件</small>
           <div class="mods">
-            <div class="mod"><code>a2a.js</code><span>引擎 + 协议：19 种消息、owner_ok 授权、状态机、validate()</span></div>
+            <div class="mod"><code>a2a.js</code><span>引擎 + 协议：21 种消息、owner_ok 授权、状态机、validate()</span></div>
             <div class="mod"><code>parse.js</code><span>一句话 → 任务卡（规则版，也校验模型输出）</span></div>
             <div class="mod"><code>world.js</code><span>虚构校园：24 位同学、10 栋楼、地点</span></div>
             <div class="mod"><code>privacy.js</code><span>#12 隐私守卫、套话识别、防骚扰</span></div>
@@ -455,6 +455,7 @@
           <div class="tbl"><div class="tbl__h">threads <small>互助单</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>t_0001</em></li><li><code>requester</code> <code>provider</code></li><li><code>status</code> <code>result</code></li><li><code>fee_cents</code> <code>frozen_cents</code></li><li><code>data</code> <em>完整状态 JSON</em></li></ul></div>
           <div class="tbl"><div class="tbl__h">messages <small>协议消息</small></div><ul><li><span class="pk">PK</span><code>id</code> <em>m_0001</em></li><li><code>thread_id</code> <code>seq</code> <code>ts</code> <code>type</code></li><li><code>from_id</code> <code>to_id</code> <code>body</code></li><li><code>owner_ok</code> <em>主人授权记录</em></li><li><code>text</code> <code>ai</code> <em>模型改写后的话</em></li></ul></div>
           <div class="tbl"><div class="tbl__h">asks <small>等主人决定</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>owner</code> <code>decision</code> <code>status</code></li></ul></div>
+          <div class="tbl"><div class="tbl__h">peer_requests <small>#12 跨手机先问主人</small></div><ul><li><span class="pk">PK</span><code>id</code></li><li><code>from_id</code> <code>to_id</code> <code>kind</code> <em>CHECK：spend / meet / location</em></li><li><code>status</code> <code>data</code></li></ul></div>
         </div>
         <div class="db-g">
           <h4>积分</h4>
@@ -553,8 +554,8 @@ docker run -d -p 8616:8616 \
         </tbody>
       </table>
       <div class="tests">
-        <div class="test"><b>243</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
-        <div class="test"><b>40</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
+        <div class="test"><b>255</b><span>单元与集成测试</span><small>npm test · 引擎、协议、隐私、担保、信用、匹配、日记、服务端、数据库、账号、后台</small></div>
+        <div class="test"><b>47</b><span>浏览器端到端</span><small>npm run e2e · 三部无头手机走完一单 + 注册登录 + 管理后台</small></div>
         <div class="test"><b>47</b><span>接模拟模型的端到端</span><small>e2e --mock-llm · 验证模型链路与标注</small></div>
         <div class="test"><b>66</b><span>#13 担保台走查</span><small>真实点击、真实等待 15 秒时限</small></div>
         <div class="test"><b>✓</b><span>真实 SAIG 冒烟</span><small>npm run selftest · 只回复 SAIG OK、流式、看图、结构化</small></div>
