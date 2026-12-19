@@ -222,7 +222,7 @@
     north_gate: '北门驿站', south_gate: '南门驿站', canteen1: '一食堂', canteen2: '二食堂', east_pickup: '东区公共取餐点',
     west_pickup: '西区公共取餐点', library: '图书馆', teach_a: '教学楼 A', gym: '体育馆', print_shop: '东区打印店'
   };
-  var LEDGER_KIND = { freeze: ['冻结', 'blue'], release: ['放款', 'green'], refund: ['退回', 'amber'] };
+  var LEDGER_KIND = { freeze: ['冻结', 'blue'], release: ['放款', 'green'], refund: ['退回', 'amber'], transfer: ['同学间借送', 'violet'] };
   var MSG = {
     'task.offer': ['邀约', 'task'], 'task.decline': ['婉拒', 'task'], 'task.accept': ['接单', 'task'], 'task.cancel': ['撤回', 'task'],
     'info.ask': ['询问', 'info'], 'info.reply': ['回答', 'info'],
@@ -361,7 +361,10 @@
     if (id === 'escrow') return '<span class="muted">担保</span>';
     return '<a class="lnk" href="#/users/' + enc(id) + '">' + esc(name || nameOf(id)) + '</a>';
   }
-  function threadLink(id) { return id ? '<a class="lnk mono" href="#/threads/' + enc(id) + '">' + esc(id) + '</a>' : '<span class="faint">—</span>'; }
+  function threadLink(id) {
+    if (id && /^r_/.test(id)) return '<span class="mono" title="同学之间的请求（借 / 送积分），双方主人确认后划转虚拟积分">' + esc(id) + '</span>'; // 同学间请求没有互助单详情页
+    return id ? '<a class="lnk mono" href="#/threads/' + enc(id) + '">' + esc(id) + '</a>' : '<span class="faint">—</span>';
+  }
   function threadPill(t) {
     var s = TS[t.status] || { label: t.status, tone: 'gray' };
     var tone = t.status === 'closed' && t.result === 'refunded' ? 'gray' : s.tone;

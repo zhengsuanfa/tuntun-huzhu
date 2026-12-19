@@ -1,5 +1,5 @@
 /* 豚豚 · A2A 互助单引擎（#11）
-   - 每位同学都有一只豚豚（agent id = "tt:<主人id>"），豚豚之间只用 tuntun-a2a/1.0 JSON 消息沟通
+   - 每位同学都有一只豚豚（agent id = "tt:<主人id>"），豚豚之间只用 tuntun-a2a/1.x JSON 消息沟通（当前 1.1）
    - 一张互助单 = 一个 thread：一句话 → 任务卡 → 分轮邀约（每轮 ≤3）→ 豚豚按主人规则预筛 → 问主人接不接
      → 协商价格/时间/地点 → 主人确认并冻结积分 → 履约进度 → 确认收到放款 / 超时退回 / 转人工 → 双方互评
    - 花钱（spend）、约见面（meet）、透露位置（location）一律先问主人；主人与自家豚豚的交互记为 owner.ask / owner.reply
@@ -19,7 +19,8 @@
 })(typeof self !== 'undefined' ? self : this, function (W, engines) {
   'use strict';
 
-  var V = 'tuntun-a2a/1.0';
+  var V = 'tuntun-a2a/1.1'; // 1.1：新增同学之间的请求 peer.ask / peer.reply；1.x 向后兼容，仍接受 1.0 的消息
+  var V_RE = /^tuntun-a2a\/1\.\d+$/;
   var INIT_BALANCE = 10000;           // 每位同学 100.00 积分（虚拟）
   var CAP = 5000;                     // 单笔冻结上限 50.00 积分
   var TIMING = {
@@ -27,6 +28,7 @@
     offerDelay: 700,        // 对方豚豚收到邀约后的处理时间
     npcThink: [1400, 2600], // 非在线主人（模拟）回复豚豚的耗时
     humanAskTimeout: 45000, // 在线主人迟迟不回 → 豚豚替主人婉拒
+    peerAskTimeout: 120000, // 同学来借积分 / 约见面 / 问位置：在线主人 2 分钟没回 → 豚豚替主人婉拒
     npcYield: 12000,        // 同一轮里有在线主人在考虑时，模拟主人回得慢一些（演示台让真人先做决定）
     nextRound: 1200,        // 本轮全部婉拒后，扩大范围前的停顿
     nego: 1100,             // 协商消息节奏
@@ -42,15 +44,15 @@
   var PROTOCOL = {
     version: V,
     envelope: {
-      v: '协议版本，固定 "tuntun-a2a/1.0"',
+      v: '协议版本，当前 "tuntun-a2a/1.1"；同一大版本 1.x 互相兼容，接收方也接受 1.0',
       id: '消息 id，发送方内唯一（m_0001）',
-      thread: '互助单 id；一张单的所有消息共享一个 thread（t_0001）',
+      thread: '互助单 id（t_0001）；同学之间的请求（借积分 / 约见面 / 问位置）用请求 id（r_0001）',
       ts: '发送时间，Unix 毫秒',
       from: '发送方豚豚 "tt:<主人id>"；主人回复记为 "owner:<主人id>"',
       to: '接收方豚豚 "tt:<id>"、主人 "owner:<id>" 或广播 "*"',
       type: '消息类型（见下表）',
       body: '类型对应的结构化内容',
-      owner_ok: '需要主人同意的动作附带 {by, decision, at}；decision ∈ accept+meet / spend / spend+meet / location / receive / rate',
+      owner_ok: '需要主人同意的动作附带 {by, decision, at}；decision ∈ accept+meet / spend / spend+meet / meet / location / receive / rate',
       text: '发送方豚豚按自己性格写给人看的话（不得含主人隐私）'
     },
     types: [
@@ -69,6 +71,8 @@
       { type: 'order.close', dir: '需求方/系统 → 候选', owner: null, body: '{ result: released|refunded|disputed, amount }', desc: '放款 / 超时退回 / 转人工' },
       { type: 'rating.submit', dir: '双方', owner: '主人打分', body: '{ stars, tags, comment }', desc: '完成后互评，进入信用分（只在互助场景内使用）' },
       { type: 'guard.block', dir: '接收方 → 发送方', owner: null, body: '{ reason: blacklist|rate|sensitive }', desc: '防骚扰拦截' },
+      { type: 'peer.ask', dir: '请求方 → 对方', owner: '送积分 spend / 约见面 meet', body: '{ kind: spend|meet|location, dir?: ask|give, points?, time?, place? }', desc: '主人托豚豚向某位同学借 / 送积分、约见面、问大概位置；对方豚豚不能自己做主，必须先问 TA 的主人' },
+      { type: 'peer.reply', dir: '对方 → 请求方', owner: '借出 spend / 见面 meet / 位置 location', body: '{ kind, agreed, code?, points?, time?, place? }', desc: '对方主人亲自拍板后的答复；同意透露位置时位置由代码填，只到楼栋' },
       { type: 'match.round', dir: '豚豚 → 自家主人', owner: '—', body: '{ round, radius, picks:[{id, why}], note }', desc: '本地事件：本轮问了谁、为什么' },
       { type: 'match.found', dir: '豚豚 → 自家主人', owner: '—', body: '{ provider, round }', desc: '本地事件：有人接单了' },
       { type: 'owner.ask', dir: '豚豚 → 自家主人', owner: '—', body: '{ ask, decision, question, options }', desc: '本地事件：花钱/见面/位置/接单前问主人' },
@@ -112,16 +116,18 @@
     return {
       v: 1, seed: String(opts.seed || 'tuntun'), rev: 0, seq: 0, tseq: 0, aseq: 0, lseq: 0,
       threads: {}, order: [], asks: {}, queue: [], bal: bal, escrow: 0, ledger: [],
-      rules: {}, policy: {}, persona: {}, live: [], banned: {}
+      rules: {}, policy: {}, persona: {}, live: [], banned: {},
+      reqs: {}, rorder: [], rseq: 0 // 同学之间的请求（借 / 送积分、约见面、问位置）
     };
   }
+  function fixState(st) { if (st && !st.reqs) { st.reqs = {}; st.rorder = []; st.rseq = 0; } return st; } // 旧版存档没有请求表
 
   function createHub(opts) {
     opts = opts || {};
     var T = {}; var k;
     for (k in TIMING) T[k] = TIMING[k];
     if (opts.timing) for (k in opts.timing) T[k] = opts.timing[k];
-    var s = opts.state || createState(opts);
+    var s = fixState(opts.state || createState(opts));
     var isHuman = opts.isHuman || function () { return false; };
     var isOnline = opts.isOnline || function () { return false; }; // 此刻开着页面的主人：派单时优先问
     var listeners = [];
@@ -214,6 +220,7 @@
       return a;
     }
     function npcAnswer(a, now) {
+      if (a.rid) return peerNpc(a, now);
       var th = s.threads[a.tid], v = 'yes';
       if (a.decision === 'accept') {
         var M = E().match, p = person(a.owner), chance = p.willingness;
@@ -228,10 +235,12 @@
     function answer(askId, v, now, note) {
       var a = s.asks[askId];
       if (!a || a.status !== 'open') return { ok: false, error: '这个请求已经处理过了' };
-      var th = s.threads[a.tid];
+      if (a.rid && v !== 'yes' && v !== 'no') return { ok: false, error: '只能选同意或不同意' };
+      var th = a.rid ? s.reqs[a.rid] : s.threads[a.tid];
       a.status = 'done'; a.answer = v; a.note = note || ''; a.answeredAt = now;
       var label = (a.options.filter(function (o) { return o.v === v; })[0] || {}).label || v;
       msg(th, 'owner:' + a.owner, 'tt:' + a.owner, 'owner.reply', { ask: a.id, decision: a.decision, answer: v, note: note || '' }, label + (note ? '（' + note + '）' : ''), null, now);
+      if (a.rid) { onPeerAnswer(th, a, v === 'yes', now); emit('answer'); return { ok: true }; }
       if (a.decision === 'accept') respond(th, a.owner, v === 'yes', v === 'yes' ? null : (a.extra.timeout ? 'timeout' : 'owner'), v === 'yes' ? '' : (note || '主人这次不方便'), now);
       else if (a.decision === 'spend') onCounter(th, a, v === 'yes', now);
       else if (a.decision === 'spend+meet') onConfirm(th, a, v === 'yes', now);
@@ -584,6 +593,149 @@
       return res;
     }
 
+    /* ---------- 同学之间的请求：借 / 送积分、约见面、问大概位置 ----------
+       主人对自己的豚豚说「向林同学借 10 积分」「约林同学明天下午 3 点在图书馆见」「林同学现在在哪」，
+       主人在请求卡上确认后（送积分、约见面算主人亲自同意），豚豚按协议发 peer.ask 给对方豚豚。
+       对方豚豚先过防骚扰（黑名单 / 频率 / 敏感话题），再把事情原样交给 TA 的主人决定（owner.ask），
+       自己绝不替主人答应：主人同意才转积分 / 答应见面 / 说出楼栋级位置（由代码填，不由模型写）。 */
+    var PEER_DECISION = { lend: 'spend', meet: 'meet', location: 'location' };
+    var PEER_OPTIONS = {
+      lend: [{ v: 'yes', label: '同意借出' }, { v: 'no', label: '不借' }],
+      meet: [{ v: 'yes', label: '同意见面' }, { v: 'no', label: '这次不见' }],
+      location: [{ v: 'yes', label: '可以说大概位置' }, { v: 'no', label: '不说' }]
+    };
+    function peerKind(r) { return r.kind === 'spend' ? (r.dir === 'give' ? 'give' : 'lend') : r.kind; }
+    function peerVars(r) { var t = r.time || ''; return { from: nm(r.from), to: nm(r.to), points: r.points ? pts(r.points) : '', time: /\d$/.test(t) ? t + ' ' : t, place: r.place || '' }; }
+    function peerSay(id, key, v) {
+      var t = {
+        ask_lend: '你好呀，' + v.to + '的豚豚～' + v.from + '想向' + v.to + '借 ' + v.points + ' 积分，这得' + v.to + '本人点头，能帮忙问一下吗？',
+        ask_give: '你好呀，' + v.to + '的豚豚～' + v.from + '想送' + v.to + ' ' + v.points + ' 积分，主人已经确认过了，请收下～',
+        ask_meet: '你好呀，' + v.to + '的豚豚～' + v.from + '想约' + v.to + v.time + '在' + v.place + '见面，能帮忙问问' + v.to + '本人方便吗？',
+        ask_location: '你好呀，' + v.to + '的豚豚～' + v.from + '想知道' + v.to + '现在大概在哪，能帮忙问问' + v.to + '本人吗？',
+        owner_lend: v.from + '的豚豚来问：' + v.from + '想向你借 ' + v.points + ' 积分，同意借出吗？',
+        owner_meet: v.from + '的豚豚来问：' + v.from + '想约你' + v.time + '在' + v.place + '见面，同意吗？',
+        owner_location: v.from + '的豚豚来问：' + v.from + '想知道你现在大概在哪，只说到楼栋，可以告诉 TA 吗？',
+        yes_lend: v.to + '同意啦，' + v.points + ' 积分已经转给' + v.from + '，记得按约定还哦～',
+        yes_give: '收到啦，谢谢' + v.from + '！' + v.points + ' 积分已经到' + v.to + '的账户了～',
+        yes_meet: v.to + '同意啦：' + v.time + '在' + v.place + '见，到时候见～',
+        yes_location: v.to + '同意说大概位置：现在在' + v.place + '附近。',
+        no: v.to + '这次不方便，谢谢' + v.from + '理解～',
+        timeout: v.to + '暂时没回复，我先替 TA 婉拒啦，晚点可以再问～',
+        broke: v.to + '同意了，但账户里的积分不够，这次没借成。'
+      }[key] || '';
+      var g = guard(id); if (g && g.scrub) t = g.scrub(t);
+      return t;
+    }
+    function transfer(r, from, to, cents, note, now) {
+      s.bal[from] -= cents; s.bal[to] += cents;
+      ledger(r, 'transfer', from, to, cents, note, now);
+    }
+    function request(owner, q, now) {
+      q = q || {};
+      if (!W.get(owner)) return { ok: false, error: '未知主人' };
+      if (banned(owner)) return { ok: false, error: '账号已被平台停用，暂时不能发起请求' };
+      var to = String(q.to || '');
+      if (!W.get(to) || to === owner) return { ok: false, error: '要找的同学不在名单里' };
+      if (banned(to)) return { ok: false, error: '对方账号暂时不能接收请求' };
+      var kind = q.kind, dir = null, cents = 0, time = '', where = '';
+      if (['spend', 'meet', 'location'].indexOf(kind) < 0) return { ok: false, error: '只支持借 / 送积分、约见面、问位置' };
+      if (kind === 'spend') {
+        dir = q.dir === 'give' ? 'give' : 'ask';
+        cents = Math.round(Number(q.points) * 100);
+        if (!(cents > 0)) return { ok: false, error: '积分需大于 0' };
+        if (cents > CAP) return { ok: false, error: '单笔不超过 50 积分' };
+        if (dir === 'give' && (s.bal[owner] || 0) < cents) return { ok: false, error: '虚拟积分余额不足' };
+      }
+      if (kind === 'meet') {
+        time = String(q.time || '').trim().slice(0, 16); where = String(q.place || '').trim().slice(0, 16);
+        if (!time || !where) return { ok: false, error: '约见面要写清时间和地点' };
+        if (/宿舍|寝室|房间|家里|住处|\d+\s*[-号]\s*\d+/.test(where)) return { ok: false, error: '见面只约在公共场所，不约宿舍或住处' };
+      }
+      var open = (s.rorder || []).filter(function (id) { var x = s.reqs[id]; return x.from === owner && x.to === to && ['asking', 'waiting'].indexOf(x.status) >= 0; });
+      if (open.length >= 2) return { ok: false, error: '已经在问' + nm(to) + '了，等 TA 回复吧' };
+      var id = 'r_' + pad(++s.rseq);
+      var r = { id: id, kind: kind, dir: dir, from: owner, to: to, points: cents, time: time, place: where, status: 'asking',
+        requester: owner, provider: to, asked: [to], asks: [], ask: null, log: [], createdAt: now, updatedAt: now, result: null };
+      s.reqs[id] = r; s.rorder.unshift(id);
+      var pk = peerKind(r), v = peerVars(r), mine = { give: 'spend', meet: 'meet' }[pk] || null;
+      var sum = { lend: '向' + v.to + '借 ' + v.points + ' 积分', give: '送' + v.to + ' ' + v.points + ' 积分', meet: '约' + v.to + v.time + '在' + v.place + '见面', location: '问' + v.to + '现在大概在哪' }[pk];
+      msg(r, 'owner:' + owner, 'tt:' + owner, 'owner.reply', { ask: null, decision: mine || 'ask', answer: 'yes', note: '' }, '确认：' + sum, null, now);
+      var body = { kind: kind };
+      if (kind === 'spend') { body.dir = dir; body.points = pts(cents); }
+      if (kind === 'meet') { body.time = time; body.place = where; }
+      msg(r, 'tt:' + owner, 'tt:' + to, 'peer.ask', body, peerSay(owner, 'ask_' + pk, v), mine ? ok(owner, mine, now) : null, now);
+      schedule(now + T.offerDelay, 'peer_recv', { rid: id });
+      emit('peer');
+      return { ok: true, req: r };
+    }
+    function peerReply(r, agreed, code, now, extra) {
+      var v = peerVars(r), pk = peerKind(r), body = { kind: r.kind, agreed: agreed };
+      if (code) body.code = code;
+      for (var key in (extra || {})) body[key] = extra[key];
+      if (r.kind === 'spend') body.dir = r.dir;
+      if (agreed && r.kind === 'spend') body.points = pts(r.points);
+      if (agreed && r.kind === 'meet') { body.time = r.time; body.place = r.place; }
+      if (agreed && r.kind === 'location') v.place = body.place;
+      var need = agreed ? { lend: 'spend', meet: 'meet', location: 'location' }[pk] : null;
+      var text = extra && extra.text ? extra.text : peerSay(r.to, agreed ? 'yes_' + pk : code === 'timeout' ? 'timeout' : code === 'broke' ? 'broke' : 'no', v);
+      delete body.text;
+      msg(r, 'tt:' + r.to, 'tt:' + r.from, 'peer.reply', body, text, need ? ok(r.to, need, now) : null, now);
+      r.status = agreed ? 'agreed' : code === 'blocked' ? 'blocked' : code === 'timeout' ? 'timeout' : 'refused';
+      r.result = { agreed: agreed, code: code || null, at: now, place: body.place || null };
+      emit('peer');
+    }
+    function peerRecv(r, now) {
+      if (r.status !== 'asking') return;
+      var pol = s.policy[r.to], g = guard(r.to);
+      if (banned(r.to)) return peerReply(r, false, 'rule', now);
+      var block = null;
+      if (pol && (pol.blacklist || []).indexOf(r.from) >= 0) block = 'blacklist';
+      else if (g && g.inbound) {
+        try {
+          var m0 = r.log.filter(function (m) { return m.type === 'peer.ask'; })[0];
+          var gi = g.inbound(r.from, (m0 && m0.text) || '', now);
+          if (gi && gi.ok === false) block = gi.reason || 'guard';
+        } catch (e) {}
+      }
+      if (block) {
+        msg(r, 'tt:' + r.to, 'tt:' + r.from, 'guard.block', { reason: block }, peerSay(r.to, 'no', peerVars(r)) || say(r.to, 'blocked_blacklist', {}), null, now);
+        return peerReply(r, false, 'blocked', now);
+      }
+      var pk = peerKind(r);
+      if (pk === 'give') { // 收积分不用对方主人花钱：送的一方主人已在请求卡上确认
+        if ((s.bal[r.from] || 0) < r.points) return peerReply(r, false, 'broke', now, { text: nm(r.from) + '的积分余额不够，这次没送成。' });
+        transfer(r, r.from, r.to, r.points, '主人确认赠送', now);
+        return peerReply(r, true, null, now);
+      }
+      // 借积分 / 约见面 / 问位置：对方豚豚不能自己做主，原样交给 TA 的主人
+      r.status = 'waiting';
+      var q = peerSay(r.to, 'owner_' + pk, peerVars(r)), dec = PEER_DECISION[pk], opts = PEER_OPTIONS[pk];
+      var a = { id: 'a_' + pad(++s.aseq), owner: r.to, tid: r.id, rid: r.id, decision: dec, question: q, options: opts, status: 'open', at: now, extra: { kind: pk } };
+      s.asks[a.id] = a; r.asks.push(a.id); r.ask = a.id;
+      msg(r, 'tt:' + r.to, 'owner:' + r.to, 'owner.ask', { ask: a.id, decision: dec, question: q, options: opts.map(function (o) { return o.v; }) }, q, null, now);
+      if (!isHuman(r.to)) schedule(now + within(s, a.id + 'think', T.npcThink), 'npc_answer', { ask: a.id });
+      else schedule(now + T.peerAskTimeout, 'ask_timeout', { ask: a.id });
+    }
+    function onPeerAnswer(r, a, yes, now) {
+      if (r.status !== 'waiting') return;
+      if (!yes) return peerReply(r, false, a.extra.timeout ? 'timeout' : 'owner', now);
+      var pk = peerKind(r);
+      if (pk === 'lend') {
+        if ((s.bal[r.to] || 0) < r.points) return peerReply(r, false, 'broke', now);
+        transfer(r, r.to, r.from, r.points, '主人同意借出', now);
+        return peerReply(r, true, null, now);
+      }
+      if (pk === 'location') { var c = W.get(r.to); return peerReply(r, true, null, now, { place: (c && c.building) || '校园里' }); } // 只到楼栋，不给实时定位
+      return peerReply(r, true, null, now);
+    }
+    function peerNpc(a, now) {
+      var r = s.reqs[a.rid]; if (!r) return;
+      var p = person(r.to) || { willingness: 0.5 }, pk = peerKind(r);
+      var chance = pk === 'lend' ? (r.points <= 2000 ? p.willingness * 0.7 : 0.2) : pk === 'meet' ? 0.6 : 0.45;
+      var v = rnd(s, r.id + '|peer') < chance ? 'yes' : 'no';
+      answer(a.id, v, now, v === 'no' ? '主人这会儿不方便' : '');
+    }
+
     /* ---------- 调度 ---------- */
     function run(it, now) {
       var th = it.tid ? s.threads[it.tid] : null;
@@ -593,6 +745,7 @@
         case 'recv_offer': return th && recvOffer(th, it.who, now);
         case 'npc_answer': { var a = s.asks[it.ask]; if (a && a.status === 'open') npcAnswer(a, now); return; }
         case 'ask_timeout': { var b = s.asks[it.ask]; if (b && b.status === 'open') { b.extra.timeout = true; answer(b.id, 'no', now, '主人暂时没回复'); } return; }
+        case 'peer_recv': { var rq = s.reqs[it.rid]; return rq && peerRecv(rq, now); }
         case 'nego_info': return th && negoInfo(th, now);
         case 'nego_terms': return th && negoTerms(th, now);
         case 'nego_agree': return th && negoAgree(th, now);
@@ -630,9 +783,9 @@
     return {
       get state() { return s; },
       snapshot: function () { return clone(s); },
-      load: function (st) { s = st; guards = {}; creditCache = null; touch(); emit('load'); },
+      load: function (st) { s = fixState(st); guards = {}; creditCache = null; touch(); emit('load'); },
       on: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (f) { return f !== fn; }); }; },
-      publish: publish, answer: answer, act: act, tick: tick, reconcile: reconcile,
+      publish: publish, request: request, answer: answer, act: act, tick: tick, reconcile: reconcile,
       setRules: function (id, r) { s.rules[id] = r; touch(); emit('rules'); },
       // 新注册的同学：开户 100 虚拟积分（账本总额随人数同步增加，对账公式不变）
       addPerson: function (id) { if (s.bal[id] == null) { s.bal[id] = INIT_BALANCE; touch(); emit('people'); } },
@@ -650,6 +803,12 @@
       return th.requester === owner || th.provider === owner || th.asked.indexOf(owner) >= 0;
     });
   }
+  // 某位主人发起或收到的同学间请求（借 / 送积分、约见面、问位置），新的在前
+  function reqsOf(s, owner) {
+    return (s.rorder || []).map(function (id) { return s.reqs[id]; }).filter(function (r) { return r && (r.from === owner || r.to === owner); });
+  }
+  var PEER_STATUS = { asking: { label: '已发出', tone: 'blue' }, waiting: { label: '等对方主人决定', tone: 'amber' }, agreed: { label: '对方同意了', tone: 'green' },
+    refused: { label: '对方没同意', tone: 'gray' }, blocked: { label: '被对方拦截', tone: 'gray' }, timeout: { label: '对方没回复', tone: 'gray' } };
   function asksOf(s, owner) {
     return Object.keys(s.asks).map(function (k) { return s.asks[k]; }).filter(function (a) { return a.owner === owner && a.status === 'open'; });
   }
@@ -684,7 +843,7 @@
     var num = function (x) { return typeof x === 'number' && isFinite(x); };
     var str = function (x, max) { return typeof x === 'string' && x.length > 0 && x.length <= (max || 200); };
     if (!isObj(m)) return { ok: false, errors: ['消息必须是 JSON 对象'] };
-    if (m.v !== V) e.push('v 必须是 "' + V + '"');
+    if (!V_RE.test(m.v || '')) e.push('v 必须是 tuntun-a2a/1.x（当前 "' + V + '"）');
     if (!str(m.id, 64)) e.push('id 必填（≤64 字符）');
     if (!str(m.thread, 64)) e.push('thread 必填');
     if (!num(m.ts) || m.ts < 0) e.push('ts 必须是 Unix 毫秒');
@@ -718,6 +877,26 @@
       case 'rating.submit': if (!(b.stars >= 1 && b.stars <= 5 && Math.round(b.stars) === b.stars)) e.push('rating.submit.body.stars 必须是 1–5 的整数'); break;
       case 'guard.block': if (!str(b.reason, 32)) e.push('guard.block.body.reason 必填'); break;
       case 'match.round': if (!Array.isArray(b.picks) || b.picks.length > 3) e.push('match.round 每轮最多 3 位'); break;
+      case 'peer.ask':
+        if (['spend', 'meet', 'location'].indexOf(b.kind) < 0) e.push('peer.ask.body.kind 只能是 spend / meet / location');
+        if (b.kind === 'spend') {
+          if (['ask', 'give'].indexOf(b.dir) < 0) e.push('peer.ask.body.dir 只能是 ask / give');
+          if (!num(b.points) || b.points <= 0 || Math.round(b.points * 100) > CAP) e.push('peer.ask.body.points 必须在 (0, 50] 积分');
+          if (b.dir === 'give' && (!m.owner_ok || m.owner_ok.decision !== 'spend')) e.push('送积分必须带 owner_ok.decision = "spend"');
+        }
+        if (b.kind === 'meet') {
+          if (!str(b.time, 40) || !str(b.place, 40)) e.push('peer.ask 约见面需要 time 与 place');
+          if (!m.owner_ok || m.owner_ok.decision !== 'meet') e.push('约见面必须带 owner_ok.decision = "meet"');
+        }
+        break;
+      case 'peer.reply':
+        if (typeof b.agreed !== 'boolean') e.push('peer.reply.body.agreed 必须是布尔值');
+        else if (b.agreed && !(b.kind === 'spend' && b.dir === 'give')) { // 收下别人送的积分不用花钱；借出、见面、说位置都要对方主人点头
+          var need2 = { spend: 'spend', meet: 'meet', location: 'location' }[b.kind];
+          if (!need2 || !m.owner_ok || m.owner_ok.decision !== need2) e.push('对方同意' + ({ spend: '借出积分', meet: '见面', location: '透露位置' }[b.kind] || '') + '必须带 owner_ok.decision = "' + need2 + '"（对方主人亲自同意）');
+          if (b.kind === 'location' && !str(b.place, 40)) e.push('同意透露位置时 place 必填（只到楼栋）');
+        }
+        break;
       case 'owner.ask': if (!str(b.decision, 32)) e.push('owner.ask.body.decision 必填'); break;
       case 'owner.reply': if (!str(b.answer, 32)) e.push('owner.reply.body.answer 必填'); break;
     }
@@ -726,7 +905,7 @@
 
   return {
     V: V, PROTOCOL: PROTOCOL, validate: validate, TIMING: TIMING, INIT_BALANCE: INIT_BALANCE, CAP: CAP, STATUS: STATUS,
-    createState: createState, createHub: createHub, threadsOf: threadsOf, asksOf: asksOf, visibleLog: visibleLog, statusOf: statusOf,
+    createState: createState, createHub: createHub, threadsOf: threadsOf, reqsOf: reqsOf, PEER_STATUS: PEER_STATUS, asksOf: asksOf, visibleLog: visibleLog, statusOf: statusOf,
     placeName: place, pts: pts
   };
 });

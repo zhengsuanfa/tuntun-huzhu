@@ -282,3 +282,11 @@
 .aa-photo__x { width: 28px; height: 28px; border: 0; border-radius: 50%; background: rgba(160,175,205,.18); color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
 .aa-shot { display: block; width: 132px; max-height: 132px; object-fit: cover; border-radius: 10px; margin-bottom: 6px; }
 .aa-retry { display: flex; margin-top: 8px; }
+
+/* 同学之间的请求：借 / 送积分、约见面、问位置 */
+.aa-thead__peer { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--ink-3); }
+.aa-peer { padding: 12px 14px; border: 1px solid #F2C46D; box-shadow: 0 6px 18px rgba(194,122,18,.12); }
+.aa-peer__rows { display: grid; gap: 6px; margin-top: 10px; }
+.aa-peer__rows > div { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.aa-peer__rows span { color: var(--ink-3); }
+.aa-peer__rows b { color: var(--ink); text-align: right; }

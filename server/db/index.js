@@ -144,6 +144,41 @@ const MIGRATIONS = [
       CREATE INDEX idx_ai_calls_at ON ai_calls(at);
       CREATE TABLE settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     `
+  },
+  {
+    version: 2,
+    name: '同学之间的请求（借 / 送积分、约见面、问位置）：请求表；账本允许同学间划转积分 transfer；消息记下协议版本',
+    sql: `
+      CREATE TABLE peer_requests (
+        id         TEXT PRIMARY KEY,
+        from_id    TEXT NOT NULL,
+        to_id      TEXT NOT NULL,
+        kind       TEXT NOT NULL CHECK (kind IN ('spend', 'meet', 'location')),
+        status     TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_peer_from ON peer_requests(from_id);
+      CREATE INDEX idx_peer_to ON peer_requests(to_id, status);
+      ALTER TABLE messages ADD COLUMN v TEXT;
+      CREATE TABLE ledger_v2 (
+        id           TEXT PRIMARY KEY,
+        n            INTEGER NOT NULL,
+        thread_id    TEXT,
+        kind         TEXT NOT NULL CHECK (kind IN ('freeze', 'release', 'refund', 'transfer')),
+        from_id      TEXT NOT NULL,
+        to_id        TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL CHECK (amount_cents > 0 AND amount_cents <= 5000),
+        at           INTEGER NOT NULL,
+        note         TEXT
+      );
+      INSERT INTO ledger_v2 (id, n, thread_id, kind, from_id, to_id, amount_cents, at, note)
+        SELECT id, n, thread_id, kind, from_id, to_id, amount_cents, at, note FROM ledger;
+      DROP TABLE ledger;
+      ALTER TABLE ledger_v2 RENAME TO ledger;
+      CREATE INDEX idx_ledger_thread ON ledger(thread_id);
+    `
   }
 ];
 

@@ -16,10 +16,13 @@
     on: function (fn) { listeners.push(fn); },
     threads: function () { return A.threadsOf(hub.state, TT.me()); },
     asks: function () { return A.asksOf(hub.state, TT.me()); },
+    reqs: function () { return A.reqsOf(hub.state, TT.me()); }, // 同学之间的请求：借 / 送积分、约见面、问位置
+    req: function (id) { return (hub.state.reqs || {})[id] || null; },
     thread: function (id) { return hub.state.threads[id] || null; },
     visible: function (th) { return A.visibleLog(th, TT.me()); },
     balance: function (id) { return (hub.state.bal[id || TT.me()] || 0) / 100; },
     publish: function (task) { return cmd({ op: 'publish', task: task }); },
+    request: function (req) { return cmd({ op: 'peer', req: req }); },
     answer: function (askId, v, note) { return cmd({ op: 'answer', ask: askId, answer: v, note: note || '' }); },
     act: function (tid, action, data) { return cmd({ op: 'act', tid: tid, action: action, data: data || {} }); },
     setRules: function (r) { return cmd({ op: 'rules', rules: r }); },
@@ -61,6 +64,7 @@
     }
     var now = Date.now(), res;
     if (c.op === 'publish') res = core.publish(c.owner, c.task, now);
+    else if (c.op === 'peer') res = core.request(c.owner, c.req, now);
     else if (c.op === 'simulate') res = c.as !== c.owner ? core.publish(c.as, c.task, now) : { ok: false, error: '不能模拟自己' };
     else if (c.op === 'answer') {
       var a = core.state.asks[c.ask];
@@ -70,6 +74,7 @@
     else if (c.op === 'prefs') { if (c.policy) core.setPolicy(c.owner, c.policy); if (c.persona) core.setPersona(c.owner, c.persona); res = { ok: true }; }
     hub.state = core.state; persist(); changed();
     if (res && res.thread) res = { ok: true, tid: res.thread.id };
+    if (res && res.req) res = { ok: true, rid: res.req.id };
     return Promise.resolve(res || { ok: false, error: '未知操作' });
   }
 

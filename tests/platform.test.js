@@ -68,7 +68,7 @@ test('数据库：迁移建表；账本单笔不超过 50 积分、余额不为�
   const db = openDb(':memory:');
   const names = db.tables().map((t) => t.name);
   for (const t of ['users', 'sessions', 'threads', 'messages', 'asks', 'ledger', 'balances', 'escrow_state', 'audit_log', 'ai_calls', 'settings']) assert.ok(names.includes(t), '缺表 ' + t);
-  assert.equal(db.migrations().length, 1);
+  assert.equal(db.migrations().length, 2);
   assert.throws(() => db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L1', 1, 't', 'freeze', 'a', 'escrow', 5001, 1)"), /CHECK/);
   assert.throws(() => db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L2', 2, 't', 'pay', 'a', 'escrow', 100, 1)"), /CHECK/);
   db.run("INSERT INTO ledger (id, n, thread_id, kind, from_id, to_id, amount_cents, at) VALUES ('L3', 3, 't', 'freeze', 'a', 'escrow', 5000, 1)");
@@ -401,5 +401,26 @@ test('持久化写入失败整体回滚，之后能自动补写完整（缓存�
   store.save(hub.state, now);
   assert.deepEqual(JSON.parse(JSON.stringify(createHubStore(db).load())), JSON.parse(JSON.stringify(hub.state)));
   assert.ok(r.ok);
+  db.close();
+});
+
+test('同学间请求与积分划转写进数据库，重启后原样恢复；迁移 2 允许账本记 transfer', () => {
+  const db = openDb(':memory:');
+  const store = createHubStore(db);
+  const T0 = new Date('2026-12-18T16:00:00+08:00').getTime();
+  const hub = A.createHub({ seed: 'peer-db', isHuman: () => false });
+  const r = hub.request('xiaohe', { to: 'chen', kind: 'spend', dir: 'give', points: 5 }, T0);
+  assert.ok(r.ok);
+  hub.request('xiaohe', { to: 'lin', kind: 'location' }, T0);
+  let now = T0;
+  for (let i = 0; i < 40; i++) { now += 200; hub.tick(now); }
+  assert.equal(hub.state.reqs[r.req.id].status, 'agreed');
+  store.save(hub.state, now);
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM ledger WHERE kind = 'transfer'").n, 1);
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM peer_requests').n, 2);
+  const back = createHubStore(db).load();
+  assert.deepEqual(JSON.parse(JSON.stringify(back)), JSON.parse(JSON.stringify(hub.state)));
+  const hub2 = A.createHub({ seed: 'peer-db', isHuman: () => false, state: back });
+  assert.equal(hub2.reconcile().ok, true);
   db.close();
 });

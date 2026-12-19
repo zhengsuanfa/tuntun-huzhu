@@ -469,7 +469,7 @@
       '<div class="ps-verify__body"><ul class="ps-checks">' + v.checks.map(function (c) {
         return '<li class="' + (c.ok ? 'ok' : 'bad') + '">' + ctx.icon(c.ok ? 'checkCircle' : 'alert') + '<div><b>' + ctx.esc(c.label) + '</b><span>' + ctx.esc(c.detail) + '</span></div></li>';
       }).join('') + '</ul>' +
-      '<div class="ps-raw__head"><b>原始消息 · ' + d.messages.length + ' 条</b><span>tuntun-a2a/1.0 · 线程 ' + ctx.esc(d.thread || '') + '</span></div>' +
+      '<div class="ps-raw__head"><b>原始消息 · ' + d.messages.length + ' 条</b><span>tuntun-a2a/1.x · 线程 ' + ctx.esc(d.thread || '') + '</span></div>' +
       '<pre class="json ps-json" tabindex="0" aria-label="原始协商记录 JSON">' + ctx.esc(raw) + '</pre></div></details>';
   }
 

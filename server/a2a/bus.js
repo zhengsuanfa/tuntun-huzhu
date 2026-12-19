@@ -7,7 +7,7 @@
  *                                     同一条 SSE 推多位主人（每位一条 event: state，带 owner 字段）+ 可选监视器 event: feed。
  *                                     演示台三台手机共用这一条：浏览器对同一主机最多 6 条 HTTP/1.1 连接，
  *                                     每台手机各开一条时再多开两个页面，图片和接口请求就会排队卡住。
- *   POST /api/a2a/cmd                 主人指令 {op: publish|answer|act|rules|prefs|simulate, owner, ...}
+ *   POST /api/a2a/cmd                 主人指令 {op: publish|peer|answer|act|rules|prefs|simulate, owner, ...}
  *   GET  /api/a2a/feed                SSE：演示台协议监视器（在线主人相关互助单的消息信封，不计为真人）
  *   POST /api/a2a/reset               重置演示数据（演示模式或管理员）
  * 身份：extra.authorize(req, owner) 决定能不能以某位主人的身份收状态、发指令（server/auth.js 的 canActAs）；
@@ -79,6 +79,10 @@ function viewFor(core, owner) {
     threads[th.id] = copy;
     order.push(th.id);
   });
+  // 同学之间的请求（借 / 送积分、约见面、问位置）：只给发起方和对方看，各自只看到自己豚豚收发的消息
+  const reqs = {};
+  const rorder = [];
+  A.reqsOf(s, owner).forEach((r) => { reqs[r.id] = Object.assign({}, r, { log: A.visibleLog(r, owner) }); rorder.push(r.id); });
   const asks = {};
   Object.keys(s.asks).forEach((k) => {
     const a = s.asks[k];
@@ -88,7 +92,7 @@ function viewFor(core, owner) {
   const sum = Object.keys(s.bal).reduce((n, k) => n + s.bal[k], 0);
   return {
     v: s.v, seed: s.seed, rev: s.rev, seq: s.seq, tseq: s.tseq,
-    threads, order, asks, queue: [], bal: s.bal, escrow: s.escrow, ledger,
+    threads, order, reqs, rorder, asks, queue: [], bal: s.bal, escrow: s.escrow, ledger,
     rules: s.rules[owner] ? { [owner]: s.rules[owner] } : {},
     policy: s.policy[owner] ? { [owner]: s.policy[owner] } : {},
     persona: s.persona, live: s.live,
@@ -156,8 +160,7 @@ function createBus(opts = {}) {
     const s = core.state;
     const who = new Set(online().concat(W.ONLINE));
     const msgs = [];
-    s.order.forEach((id) => {
-      const th = s.threads[id];
+    s.order.map((id) => s.threads[id]).concat((s.rorder || []).map((id) => s.reqs[id])).forEach((th) => {
       if (!(who.has(th.requester) || who.has(th.provider) || th.asked.some((x) => who.has(x)))) return;
       th.log.forEach((m) => msgs.push({ id: m.id, ts: m.ts, thread: m.thread, type: m.type, from: m.from, to: m.to, text: m.text, owner_ok: m.owner_ok ? m.owner_ok.decision : null }));
     });
@@ -198,6 +201,7 @@ function createBus(opts = {}) {
     if (!/^tt:/.test(m.from) || SAY_SKIP.has(m.type) || !m.text || m.text.length > Say.MAX_SAY) return false;
     if (m.type === 'owner.ask' && m.body && m.body.decision === 'publish') return false; // 发布确认在界面上不显示
     if (m.type === 'info.reply' && !(m.body && m.body.refused)) return false; // 主人授权说出的信息原样转达，不经模型
+    if (m.type === 'peer.reply' && m.body && m.body.agreed && m.body.kind === 'location') return false; // 对方主人同意说的楼栋级位置由代码填，原样转达
     if (kit.leaks(m.text).length) return false; // 原话含任何隐私字段 → 不出服务端
     const one = { log: [m], requester: th.requester, provider: th.provider, asked: th.asked };
     return who.some((id) => A.visibleLog(one, id).length > 0); // 只改写在线真人看得到的消息
@@ -207,8 +211,7 @@ function createBus(opts = {}) {
     const s = core.state;
     if (s.seq <= say.seen) return;
     const fresh = [];
-    s.order.forEach((id) => {
-      const th = s.threads[id];
+    s.order.map((id) => s.threads[id]).concat((s.rorder || []).map((id) => s.reqs[id])).forEach((th) => {
       for (let i = th.log.length - 1; i >= 0; i--) {
         const n = seqOf(th.log[i].id);
         if (n <= say.seen) break;
@@ -322,6 +325,7 @@ function createBus(opts = {}) {
         if (!a || a.owner !== owner) return { ok: false, error: '这不是你的决定' };
         return core.answer(c.ask, c.answer === 'yes' ? 'yes' : c.answer === 'no' ? 'no' : String(c.answer || ''), t, String(c.note || '').slice(0, 60));
       }
+      case 'peer': return core.request(owner, c.req || {}, t);
       case 'act': return core.act(owner, String(c.tid || ''), String(c.action || ''), c.data || {}, t);
       case 'rules': core.setRules(owner, c.rules || {}); return { ok: true };
       case 'prefs':
@@ -393,6 +397,7 @@ function createBus(opts = {}) {
         out = { ok: false, error: '服务端处理失败' };
       }
       if (out && out.thread) out = { ok: true, tid: out.thread.id };
+      if (out && out.req) out = { ok: true, rid: out.req.id };
       return send(res, 200, Object.assign({}, out, { state: viewFor(core, body.owner) }));
     }
     if (pathname === '/api/a2a/reset' && req.method === 'POST') {

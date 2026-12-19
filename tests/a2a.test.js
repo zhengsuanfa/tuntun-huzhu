@@ -72,7 +72,7 @@ test('全流程：≥3 只豚豚参与，最终完成并互评；账本对平', 
   assert.equal(hub.state.bal[th.provider], 10000 + 1800);
   // 协议字段
   th.log.forEach((m) => {
-    assert.equal(m.v, 'tuntun-a2a/1.0');
+    assert.equal(m.v, A.V);
     assert.match(m.id, /^m_\d+$/);
     assert.equal(m.thread, tid);
     assert.ok(Array.isArray(A.PROTOCOL.types.map((x) => x.type)));
@@ -262,4 +262,130 @@ test('派单：开着页面的主人（三机同屏的林同学、陈同学）�
   assert.ok(offered.includes('tt:lin') && offered.includes('tt:chen'), '两部在线手机都收到 task.offer：' + offered.join(','));
   // 两位在线主人都要亲自决定（不被模拟）
   assert.ok(A.asksOf(hub.state, 'lin').length === 1 && A.asksOf(hub.state, 'chen').length === 1);
+});
+
+/* ---------- 同学之间的请求：借 / 送积分、约见面、问位置（#12 第 6 条：三类决定全部先问主人） ---------- */
+function peerHub() {
+  const online = new Set(['xiaohe', 'lin', 'chen']);
+  return newHub({ isHuman: (id) => online.has(id), isOnline: (id) => online.has(id) });
+}
+function step(hub, now, ms) { for (let t = 0; t < ms; t += 100) { now += 100; hub.tick(now); } return now; }
+const typesOf = (r) => r.log.map((m) => m.type);
+
+test('借积分：小禾的豚豚问林同学的豚豚，林同学的豚豚不替主人答应，必须先问林同学本人；同意才划转', () => {
+  const hub = peerHub();
+  const bal0 = { ...hub.state.bal };
+  const res = hub.request(ME, { to: 'lin', kind: 'spend', dir: 'ask', points: 10 }, T0);
+  assert.equal(res.ok, true);
+  let now = step(hub, T0, 3000);
+  const r = hub.state.reqs[res.req.id];
+  assert.equal(r.status, 'waiting', '对方豚豚收到后在等主人');
+  const asks = A.asksOf(hub.state, 'lin');
+  assert.equal(asks.length, 1, '林同学手机上出现一条待决定');
+  assert.equal(asks[0].decision, 'spend');
+  assert.match(asks[0].question, /小禾.*借 10 积分/);
+  assert.deepEqual(hub.state.bal, bal0, '林同学点头之前一分不动');
+  now = step(hub, now, 200000);
+  assert.equal(hub.state.asks[asks[0].id].answer, 'no', '真人 2 分钟没回 → 豚豚替主人婉拒（不自动答应）');
+  assert.equal(A.asksOf(hub.state, 'lin').length, 0);
+  assert.equal(hub.state.reqs[res.req.id].status, 'timeout');
+  assert.deepEqual(hub.state.bal, bal0);
+
+  const res2 = hub.request(ME, { to: 'lin', kind: 'spend', dir: 'ask', points: 10 }, now);
+  now = step(hub, now, 3000);
+  const a2 = A.asksOf(hub.state, 'lin').filter((a) => a.status === 'open')[0];
+  assert.equal(hub.answer(a2.id, 'maybe', now).ok, false, '只能同意或不同意');
+  assert.equal(hub.answer(a2.id, 'yes', now).ok, true);
+  const r2 = hub.state.reqs[res2.req.id];
+  assert.equal(r2.status, 'agreed');
+  assert.equal(hub.state.bal.xiaohe, bal0.xiaohe + 1000);
+  assert.equal(hub.state.bal.lin, bal0.lin - 1000);
+  const reply = r2.log.filter((m) => m.type === 'peer.reply')[0];
+  assert.deepEqual([reply.from, reply.to, reply.owner_ok.by, reply.owner_ok.decision], ['tt:lin', 'tt:xiaohe', 'lin', 'spend'], '借出带林同学本人的 owner_ok');
+  assert.deepEqual(typesOf(r2), ['owner.reply', 'peer.ask', 'owner.ask', 'owner.reply', 'peer.reply']);
+  for (const m of r2.log) assert.ok(A.validate(m).ok, m.type + ' ' + A.validate(m).errors);
+  assert.equal(hub.reconcile().ok, true, '划转后全校账本仍对平');
+  assert.equal(hub.state.ledger.filter((e) => e.kind === 'transfer').length, 1);
+  // 每方只看到自己豚豚收发的：小禾看不到林同学被问了什么、怎么回的
+  assert.deepEqual(A.visibleLog(r2, ME).map((m) => m.type), ['owner.reply', 'peer.ask', 'peer.reply']);
+  assert.deepEqual(A.visibleLog(r2, 'lin').map((m) => m.type), ['peer.ask', 'owner.ask', 'owner.reply', 'peer.reply']);
+});
+
+test('约见面、问位置：对方主人拍板；拒绝不带 owner_ok，同意透露的位置只到楼栋', () => {
+  const hub = peerHub();
+  const m = hub.request(ME, { to: 'lin', kind: 'meet', time: '明天 15:00', place: '图书馆' }, T0);
+  assert.equal(m.req.log[1].owner_ok.decision, 'meet', '约见面的一方主人在请求卡上确认 = 本人同意见面');
+  let now = step(hub, T0, 3000);
+  const am = A.asksOf(hub.state, 'lin').filter((a) => a.status === 'open')[0];
+  assert.equal(am.decision, 'meet');
+  hub.answer(am.id, 'no', now);
+  const rm = hub.state.reqs[m.req.id];
+  assert.equal(rm.status, 'refused');
+  const nm = rm.log.filter((x) => x.type === 'peer.reply')[0];
+  assert.equal(nm.body.agreed, false);
+  assert.equal(nm.owner_ok, null);
+  assert.ok(!nm.body.time && !nm.body.place, '拒绝时不带时间地点');
+
+  const l = hub.request(ME, { to: 'lin', kind: 'location' }, now);
+  now = step(hub, now, 3000);
+  const al = A.asksOf(hub.state, 'lin').filter((a) => a.status === 'open')[0];
+  assert.equal(al.decision, 'location');
+  assert.match(al.question, /只说到楼栋/);
+  hub.answer(al.id, 'yes', now);
+  const yl = hub.state.reqs[l.req.id].log.filter((x) => x.type === 'peer.reply')[0];
+  assert.equal(yl.owner_ok.decision, 'location');
+  assert.equal(yl.body.place, W.get('lin').building, '位置由代码填，只到楼栋');
+  const priv = W.get('lin').private || {};
+  for (const v of Object.values(priv).filter((x) => typeof x === 'string' && x.length > 2)) assert.ok(!JSON.stringify(yl).includes(v), '不带宿舍号、手机号等私密字段');
+});
+
+test('同学请求的边界：不在线的同学由 TA 的豚豚按主人习惯代答但仍记录 owner.ask；黑名单直接拦截不打扰主人；红线在代码里', () => {
+  const hub = peerHub();
+  const npc = hub.request(ME, { to: 'lu', kind: 'location' }, T0);
+  let now = step(hub, T0, 6000);
+  const rn = hub.state.reqs[npc.req.id];
+  assert.ok(['agreed', 'refused'].includes(rn.status));
+  assert.deepEqual(typesOf(rn).slice(1, 4), ['peer.ask', 'owner.ask', 'owner.reply'], '离线同学也走「先问主人」，由模拟的主人回答');
+
+  hub.setPolicy('chen', { blacklist: [ME] });
+  const bl = hub.request(ME, { to: 'chen', kind: 'meet', time: '今晚 19:00', place: '二食堂门口' }, now);
+  now = step(hub, now, 3000);
+  const rb = hub.state.reqs[bl.req.id];
+  assert.equal(rb.status, 'blocked');
+  assert.ok(typesOf(rb).includes('guard.block'));
+  assert.equal(A.asksOf(hub.state, 'chen').length, 0, '被拉黑的同学发来的请求不打扰主人');
+
+  const bad = (q) => hub.request(ME, q, now);
+  assert.match(bad({ to: 'lin', kind: 'spend', dir: 'ask', points: 80 }).error, /50/);
+  assert.match(bad({ to: 'lin', kind: 'spend', dir: 'ask', points: 0 }).error, /大于 0/);
+  assert.match(bad({ to: 'lin', kind: 'meet', time: '今晚', place: '我宿舍' }).error, /公共/);
+  assert.match(bad({ to: 'lin', kind: 'meet', time: '今晚', place: '' }).error, /时间和地点/);
+  assert.equal(bad({ to: ME, kind: 'location' }).ok, false, '不能找自己');
+  assert.equal(bad({ to: 'nobody', kind: 'location' }).ok, false);
+  assert.equal(bad({ to: 'lin', kind: 'phone' }).ok, false, '只有三类');
+  hub.state.bal.xiaohe = 300;
+  assert.match(bad({ to: 'lin', kind: 'spend', dir: 'give', points: 5 }).error, /余额不足/);
+});
+
+test('送积分：送的一方主人确认即可（收下不用对方花钱）；协议校验守住 owner_ok', () => {
+  const hub = peerHub();
+  const g = hub.request(ME, { to: 'chen', kind: 'spend', dir: 'give', points: 5 }, T0);
+  assert.equal(g.req.log[1].owner_ok.decision, 'spend');
+  step(hub, T0, 3000);
+  const rg = hub.state.reqs[g.req.id];
+  assert.equal(rg.status, 'agreed');
+  assert.equal(A.asksOf(hub.state, 'chen').length, 0);
+  assert.equal(hub.reconcile().ok, true);
+  for (const m of rg.log) assert.ok(A.validate(m).ok, m.type + ' ' + A.validate(m).errors);
+  const env = { v: A.V, id: 'm_x', thread: 'r_x', ts: T0, from: 'tt:lin', to: 'tt:xiaohe', text: '', owner_ok: null };
+  assert.equal(A.validate({ ...env, type: 'peer.reply', body: { kind: 'spend', dir: 'ask', agreed: true, points: 10 } }).ok, false, '借出没有对方主人的 owner_ok → 不合法');
+  assert.equal(A.validate({ ...env, type: 'peer.reply', body: { kind: 'location', agreed: true, place: '东区 5 栋' } }).ok, false, '说位置没有 owner_ok → 不合法');
+  assert.equal(A.validate({ ...env, type: 'peer.reply', body: { kind: 'location', agreed: true, place: '东区 5 栋' }, owner_ok: { by: 'lin', decision: 'location', at: T0 } }).ok, true);
+  assert.equal(A.validate({ ...env, from: 'tt:xiaohe', to: 'tt:lin', type: 'peer.ask', body: { kind: 'spend', dir: 'ask', points: 60 } }).ok, false, '超过 50 积分');
+  assert.equal(A.validate({ ...env, from: 'tt:xiaohe', to: 'tt:lin', type: 'peer.ask', body: { kind: 'meet', time: '明天', place: '图书馆' } }).ok, false, '约见面没有本方主人的 owner_ok');
+  // 旧版存档（没有请求表）能直接载入
+  const old = JSON.parse(JSON.stringify(hub.state));
+  delete old.reqs; delete old.rorder; delete old.rseq;
+  hub.load(old);
+  assert.equal(hub.request(ME, { to: 'lin', kind: 'location' }, T0 + 9000).ok, true);
 });

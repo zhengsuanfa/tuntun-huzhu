@@ -62,7 +62,7 @@ test('GET /api/a2a/health：服务模式 + 模型配置（不含密钥）', asyn
   const j = JSON.parse(text);
   assert.equal(j.ok, true);
   assert.equal(j.mode, 'server');
-  assert.equal(j.protocol, 'tuntun-a2a/1.0');
+  assert.equal(j.protocol, 'tuntun-a2a/1.1');
   assert.equal(j.ai.configured, true);
   assert.equal(j.ai.model, 'qwen4-max');
 });
@@ -262,4 +262,70 @@ test('未配置密钥：AI 接口 503，A2A 总线照常工作', async (t) => {
   assert.equal(h.ai.configured, false);
   const task = exampleTask(1);
   assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'publish', owner: 'xiaohe', task })).json.ok, true);
+});
+
+test('同学间请求跨手机跑通：小禾发出 → 林同学手机上出现待决定 → 林同学本人点同意 → 结果回到小禾', async (t) => {
+  const FAST = { offerDelay: 10, npcThink: [10, 20] };
+  const s = await start({ timing: FAST });
+  t.after(s.close);
+  const { port } = new URL(s.base);
+  const req = http.get({ host: '127.0.0.1', port, path: '/api/a2a/stream?owners=xiaohe,lin' }); // 两部手机在线 = 真人
+  req.on('error', () => {});
+  t.after(() => req.destroy());
+  await new Promise((r) => setTimeout(r, 100));
+  const out = await post(s.base, '/api/a2a/cmd', { op: 'peer', owner: 'xiaohe', req: { to: 'lin', kind: 'spend', dir: 'ask', points: 10 } });
+  assert.equal(out.json.ok, true, JSON.stringify(out.json));
+  assert.match(out.json.rid, /^r_\d+$/);
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'peer', owner: 'xiaohe', req: { to: 'lin', kind: 'spend', dir: 'ask', points: 80 } })).json.ok, false, '超过 50 积分');
+  let ask = null;
+  for (let i = 0; i < 40 && !ask; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    ask = Object.values(s.srv.bus.core.state.asks).find((a) => a.owner === 'lin' && a.rid === out.json.rid);
+  }
+  assert.ok(ask, '林同学的豚豚把请求交给林同学本人');
+  const lin = (await sse(s.base, '/api/a2a/stream?owner=lin', 'state')).data.state;
+  assert.ok(lin.reqs[out.json.rid] && lin.asks[ask.id], '林同学的手机拿到请求和待决定');
+  const xh = (await sse(s.base, '/api/a2a/stream?owner=xiaohe', 'state')).data.state;
+  assert.ok(!xh.asks[ask.id], '小禾看不到林同学的待决定');
+  assert.ok(!xh.reqs[out.json.rid].log.some((m) => m.type === 'owner.ask'), '也看不到林同学的豚豚问了林同学什么');
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'answer', owner: 'xiaohe', ask: ask.id, answer: 'yes' })).json.ok, false, '小禾不能替林同学答应');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(ask.status, 'open', '在线的林同学没点之前一直等着');
+  const bal = { ...s.srv.bus.core.state.bal };
+  assert.equal((await post(s.base, '/api/a2a/cmd', { op: 'answer', owner: 'lin', ask: ask.id, answer: 'yes' })).json.ok, true);
+  const after = (await sse(s.base, '/api/a2a/stream?owner=xiaohe', 'state', (d) => d.state.reqs[out.json.rid].status === 'agreed')).data.state;
+  const reply = after.reqs[out.json.rid].log.find((m) => m.type === 'peer.reply');
+  assert.equal(reply.owner_ok.by, 'lin');
+  assert.equal(after.bal.xiaohe, bal.xiaohe + 1000);
+  assert.equal(s.srv.bus.core.reconcile().ok, true);
+  const feed = (await sse(s.base, '/api/a2a/feed', 'feed', (d) => d.msgs.some((m) => m.type === 'peer.reply'))).data;
+  assert.ok(feed.msgs.some((m) => m.type === 'peer.ask' && m.from === 'tt:xiaohe' && m.to === 'tt:lin'), '协议监视器能看到 peer.ask');
+});
+
+test('POST /api/ai/tt-understand：借积分、约见面、问位置理解成 peer 请求卡；红线由代码把关', async (t) => {
+  const seq = [
+    { intent: 'peer', reply: '好的，我去问林同学的豚豚，林同学本人同意了才算数，现在去问吗？', peer: { to: '林同学', kind: 'meet', time: '明天 15:00', place: '我宿舍' } },
+    { intent: 'peer', reply: '宿舍不太合适，改在图书馆见面，我去问林同学的豚豚好吗？', peer: { to: '林同学', kind: 'meet', time: '明天 15:00', place: '图书馆' } }
+  ];
+  let i = 0;
+  const s = await start({ reply: () => upstream(JSON.stringify(seq[Math.min(i++, seq.length - 1)])) });
+  t.after(s.close);
+  const r = await post(s.base, '/api/ai/tt-understand', { text: '跟林同学约明天下午3点见面', owner: 'xiaohe' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.intent, 'peer');
+  assert.deepEqual(r.json.peer, { to: 'lin', kind: 'meet', time: '明天 15:00', place: '图书馆' }, '名字换成 id，私人地点被打回');
+  assert.equal(s.calls.length, 2);
+  assert.match(JSON.stringify(s.calls[1].body.messages), /公共场所/);
+  assert.match(s.calls[0].body.messages[0].content, /"peer"/);
+  const bad = async (peer, reply = '我去问问对方的豚豚，好吗？') => {
+    const sx = await start({ reply: () => upstream(JSON.stringify({ intent: 'peer', reply, peer })) });
+    t.after(sx.close);
+    return (await post(sx.base, '/api/ai/tt-understand', { text: '找林同学', owner: 'xiaohe' })).status;
+  };
+  assert.equal(await bad({ to: '林同学', kind: 'spend', dir: 'ask', points: 80 }), 502, '超过 50 积分');
+  assert.equal(await bad({ to: '小禾', kind: 'location' }), 502, '不能找自己');
+  assert.equal(await bad({ to: '不存在同学', kind: 'location' }), 502, '名单外');
+  assert.equal(await bad({ to: '林同学', kind: 'phone' }), 502, '只有三类');
+  assert.equal(await bad({ to: '林同学', kind: 'location' }, '我这就去问。'), 502, '要以问句结尾，等主人点头');
+  assert.equal(await bad({ to: '林同学', kind: 'spend', dir: 'ask', points: 10 }, '我去替你借 10 元，好吗？'), 502, '不能说元');
 });

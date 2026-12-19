@@ -4,7 +4,7 @@
   var TT = window.TT, W = window.TTWorld, A = window.TTA2A;
   var KIMG = { '带饭': ['ic-food-s', 0.62], '快递': ['ic-parcel-s', 1], '代取': ['ic-box-p', 0.74], '辅导': ['ic-books-l', 0.5] };
   var KIMG_L = { '带饭': ['ic-food-s', 1], '快递': ['ic-parcel-l', 1], '代取': ['ic-box-p', 1.3], '辅导': ['ic-books-l', 1] };
-  var DECISION = { publish: ['发布', 'send'], accept: ['接单 · 见面', 'briefcase'], spend: ['花积分', 'coins'], 'spend+meet': ['花积分 · 见面', 'coins'], location: ['透露位置', 'pin'] };
+  var DECISION = { publish: ['发布', 'send'], accept: ['接单 · 见面', 'briefcase'], spend: ['花积分', 'coins'], 'spend+meet': ['花积分 · 见面', 'coins'], location: ['透露位置', 'pin'], meet: ['约见面', 'users'] };
 
   function hub() { return TT.hub; }
   function me() { return TT.me(); }
@@ -27,7 +27,7 @@
   function aiMark(ctx, m) { return m && m.ai ? '<span class="aa-ai">' + ctx.aiTag('saig:' + (m.ai.model || ''), 'SAIG') + '</span>' : ''; }
   function said(ctx, x) { return x && typeof x === 'object' ? ctx.esc(x.text) + aiMark(ctx, x) : ctx.esc(x); }
   function askMsg(a) {
-    var th = hub().thread(a.tid); if (!th) return null;
+    var th = a.rid ? hub().req(a.rid) : hub().thread(a.tid); if (!th) return null;
     for (var i = 0; i < th.log.length; i++) { var m = th.log[i]; if (m.type === 'owner.ask' && m.body && m.body.ask === a.id) return m; }
     return null;
   }
@@ -191,6 +191,66 @@
     return '';
   }
 
+  /* ---------- 同学之间的请求：借 / 送积分、约见面、问位置（两边都要主人亲自点头） ---------- */
+  var PEER_KIND = {
+    lend: { label: '借积分', icon: 'coins', need: 'spend' }, give: { label: '送积分', icon: 'coins', need: 'spend' },
+    meet: { label: '约见面', icon: 'users', need: 'meet' }, location: { label: '问位置', icon: 'pin', need: 'location' }
+  };
+  function peerKey(p) { return p.kind === 'spend' ? (p.dir === 'give' ? 'give' : 'lend') : p.kind; }
+  function peerWhat(p) {
+    var who = nm(p.to);
+    return { lend: '向' + who + '借 ' + p.points + ' 积分', give: '送' + who + ' ' + p.points + ' 积分', meet: '约' + who + ' ' + p.time + ' 在' + p.place + '见面', location: '问' + who + '现在大概在哪' }[peerKey(p)];
+  }
+  function peerCard(ctx, turn) {
+    var p = turn.peer, k = PEER_KIND[peerKey(p)];
+    var rows = [['找谁', nm(p.to)], ['办什么', k.label]];
+    if (p.kind === 'spend') rows.push([p.dir === 'give' ? '送出' : '借入', p.points + ' 积分']);
+    if (p.kind === 'meet') rows.push(['时间', p.time], ['地点', p.place]);
+    var how = peerKey(p) === 'give' ? '确认后从你的账户转出 ' + p.points + ' 虚拟积分；这一步就是你本人同意花积分'
+      : peerKey(p) === 'meet' ? '确认就是你本人同意见面；' + nm(p.to) + '的豚豚不能替 TA 答应，会先问 TA 本人'
+      : nm(p.to) + '的豚豚不能替 TA 答应，会先问 TA 本人；TA 同意了才算数';
+    var foot = turn.rid ? '<div class="aa-sys">' + ctx.icon('check', 'mini') + '<span>已经去问了，进展在下面</span></div>'
+      : turn.peerNo ? '<div class="aa-sys">' + ctx.icon('x', 'mini') + '<span>这次先不问了</span></div>'
+      : '<div class="btn-row" style="margin-top:10px"><button class="btn btn--outline btn--md" data-act="a2a:peer-no" data-at="' + turn.at + '">算了</button>' +
+        '<button class="btn btn--primary btn--md" data-act="a2a:peer-go" data-at="' + turn.at + '">' + ctx.icon('send', 'mini') + '去问 ' + ctx.esc(nm(p.to)) + '</button></div>';
+    return '<div class="card aa-peer"><div class="aa-ask__tag">' + ctx.icon(k.icon, 'mini') + '需要你确认 · ' + k.label + '</div>' +
+      '<div class="aa-peer__rows">' + rows.map(function (r) { return '<div><span>' + r[0] + '</span><b>' + ctx.esc(r[1]) + '</b></div>'; }).join('') + '</div>' +
+      '<div class="hint" style="margin-top:8px;justify-content:flex-start">' + ctx.icon('shield') + ctx.esc(how) + '</div>' + foot + '</div>';
+  }
+  function okTag(ctx, m, who) {
+    if (!m.owner_ok) return '';
+    var d = { spend: '花积分', meet: '见面', location: '透露位置' }[m.owner_ok.decision] || m.owner_ok.decision;
+    return '<div class="aa-tagline aa-tagline--ok">' + ctx.icon('checkCircle', 'mini') + ctx.esc(who) + '本人已同意 · ' + d + ' · owner_ok</div>';
+  }
+  function reqChat(ctx, r) {
+    var mine = me(), out = [], log = hub().visible(r), isFrom = r.from === mine;
+    var k = PEER_KIND[peerKey(r)], st = A.PEER_STATUS[r.status] || { label: r.status };
+    out.push('<div class="aa-thead"><i></i><span class="aa-thead__peer">' + ctx.icon(k.icon, 'mini') + ctx.esc((isFrom ? '我 → ' + nm(r.to) : nm(r.from) + ' → 我') + ' · ' + k.label + ' · ' + st.label) + '</span><i></i></div>');
+    log.forEach(function (m) {
+      var fromMe = m.from === 'tt:' + mine, toMe = m.to === 'tt:' + mine;
+      switch (m.type) {
+        case 'owner.reply': return;
+        case 'peer.ask':
+          if (fromMe) out.push(bubbleTT(ctx, m, okTag(ctx, m, '你') + '<div class="aa-tagline">' + ctx.icon('send', 'mini') + '已按协议发给' + ctx.esc(nm(r.to)) + '的豚豚</div>'));
+          else if (toMe) out.push(bubbleOther(ctx, r.from, m, okTag(ctx, m, nm(r.from))));
+          return;
+        case 'owner.ask': { var a = hub().state.asks[m.body.ask]; if (a) out.push(askCard(ctx, a)); return; }
+        case 'guard.block': out.push(sysLine(ctx, '防骚扰拦截：' + m.text, 'ban', m)); return;
+        case 'peer.reply': {
+          var res = m.body.agreed ? (m.body.kind === 'spend' ? (m.body.dir === 'give' ? '已转出 ' : '已到账 ') + fx(m.body.points) + ' 积分' : m.body.kind === 'location' ? '大概位置：' + m.body.place + '（只到楼栋，不给实时定位）' : '见面：' + m.body.time + ' · ' + m.body.place) : '';
+          var tag = okTag(ctx, m, nm(r.to)) + (res ? '<div class="aa-tagline aa-tagline--ok">' + ctx.icon(k.icon, 'mini') + ctx.esc(res) + '</div>' : '');
+          if (toMe) out.push(bubbleOther(ctx, r.to, m, tag));
+          else if (fromMe) out.push(bubbleTT(ctx, m, tag));
+          return;
+        }
+      }
+      if (fromMe) out.push(bubbleTT(ctx, m));
+      else if (/^tt:/.test(m.from)) out.push(bubbleOther(ctx, m.from.slice(3), m));
+    });
+    if (isFrom && (r.status === 'asking' || r.status === 'waiting')) out.push('<div class="aa-sys">' + ctx.aiThinking(r.status === 'waiting' ? nm(r.to) + '的豚豚在等 TA 本人决定' : '已发出，等' + nm(r.to) + '的豚豚收到') + '</div>');
+    return out.join('');
+  }
+
   /* ---------- 待确认的任务卡（模型整理的） ---------- */
   var GUESS_LABEL = { item: '物品', pickup: '取件点', dropoff: '交接点', time: '时间', fee: '跑腿费', budget: '代垫费用' };
   function draftCard(ctx, st) {
@@ -251,6 +311,7 @@
     hub().understand({ text: turn.q, image: turn.photo, history: history(st), draft: draft, persona: myPersona(), now: now }).then(function (r) {
       if (!r || !r.reply) { turn.off = true; turn.why = hub().aiWhyNot() || '模型暂时不可用'; ctx.rerender(); return; }
       turn.a = r.reply; turn.source = 'saig:' + (r.model || ''); turn.intent = r.intent;
+      if (r.intent === 'peer' && r.peer) turn.peer = r.peer; // 请求卡：主人点「去问」才发出
       if (r.intent === 'task' && r.task) {
         var t = r.task; t.deadlineText = deadlineText(now, t.deadlineMin); t.note = '';
         st.draft = { turn: turn, text: turn.q, photo: turn.photo, at: turn.at, res: { ok: true, task: t, guessed: r.guessed || [], seen: r.seen || '', source: turn.source } };
@@ -273,7 +334,7 @@
     if (turn.off) return mine + bubbleHTML(ctx, ctx.esc('这句话要交给 SAIG 模型理解，但' + turn.why + '。') + '<button class="btn btn--outline btn--sm aa-retry" data-act="a2a:retry" data-at="' + turn.at + '">' + ctx.icon('refresh', 'mini') + '再试一次</button>', '', ' data-talk="off" data-mid="o' + turn.at + '"');
     if (turn.a == null) return mine + bubbleHTML(ctx, ctx.aiThinking(turn.photo ? '豚豚在看照片理解…' : '豚豚在用 SAIG 理解…'), '', ' data-talk="wait" data-mid="w' + turn.at + '"');
     var tag = '<span class="aa-ai">' + ctx.aiTag(turn.source, 'SAIG') + '</span>';
-    var card = st.draft && st.draft.turn === turn ? draftCard(ctx, st) : turn.published ? '<div class="aa-sys">' + ctx.icon('check', 'mini') + '<span>这张任务卡已发布</span></div>' : '';
+    var card = st.draft && st.draft.turn === turn ? draftCard(ctx, st) : turn.published ? '<div class="aa-sys">' + ctx.icon('check', 'mini') + '<span>这张任务卡已发布</span></div>' : turn.peer ? peerCard(ctx, turn) : '';
     return mine + bubbleHTML(ctx, ctx.esc(turn.a) + tag, card, ' data-talk="saig" data-mid="a' + turn.at + '" data-intent="' + (turn.intent || '') + '"');
   }
   // 照片：压到 1024px 内的 JPEG（data URL），只在本页内存里，发单时不带上
@@ -312,7 +373,9 @@
       if (active) html += '<button class="card aa-progress" data-act="go" data-to="/t/' + active.id + '"><div class="aa-progress__top">' + kimg(ctx, active.task.kind) + '<b>' + ctx.esc(active.task.title) + '</b>' + badge(active) + '</div>' + stepper(active) + '<div class="aa-progress__hint">' + ctx.icon('pulse', 'mini') + ctx.esc(hint(active)) + ctx.icon('chevRight', 'mini') + '</div></button>';
       if (older.length) html += '<div class="aa-older">' + older.map(function (th) { return '<button data-act="go" data-to="/t/' + th.id + '">' + ctx.esc(th.task.title) + ' · ' + A.statusOf(th).label + ' · ' + hhmm(th.createdAt) + '</button>'; }).join('') + '</div>';
       // 互助单、和豚豚的闲聊、待确认的任务卡按开始时间排在同一条对话里
+      var reqs = (hub().reqs ? hub().reqs() : []).slice(0, 4);
       var flow = shown.map(function (th) { return { at: th.createdAt, html: threadChat(ctx, th) }; })
+        .concat(reqs.map(function (r) { return { at: r.createdAt, html: reqChat(ctx, r) }; }))
         .concat((st.talk || []).map(function (x) { return { at: x.at, html: talkHTML(ctx, st, x) }; }));
       html += '<div class="chat aa-chat">' + flow.sort(function (a, b) { return a.at - b.at; }).map(function (x) { return x.html; }).join('') + '</div>';
       if (!ths.length && !st.draft) {
@@ -352,6 +415,23 @@
       'a2a:mic': function (ctx) { ctx.toast('语音输入为示意，请直接打字～'); },
       'a2a:photo-x': function (ctx) { ctx.stateOf('tt').photo = null; ctx.rerender(); },
       'a2a:edit': function (ctx) { editSheet(ctx, ctx.stateOf('tt')); },
+      'a2a:peer-no': function (ctx, el) {
+        var turn = (ctx.stateOf('tt').talk || []).filter(function (x) { return x.at === Number(el.getAttribute('data-at')); })[0];
+        if (turn) { turn.peerNo = true; ctx.rerender(); }
+      },
+      'a2a:peer-go': function (ctx, el) {
+        var turn = (ctx.stateOf('tt').talk || []).filter(function (x) { return x.at === Number(el.getAttribute('data-at')); })[0];
+        if (!turn || !turn.peer || turn.rid) return;
+        var p = turn.peer, go = function () {
+          el.disabled = true;
+          hub().request({ to: p.to, kind: p.kind, dir: p.dir, points: p.points, time: p.time, place: p.place }).then(function (r) {
+            if (!r || !r.ok) { el.disabled = false; ctx.toast((r && r.error) || '没发出去', 'error'); return; }
+            turn.rid = r.rid; ctx.toast('已去问' + nm(p.to) + '的豚豚', 'ok'); ctx.rerender();
+          });
+        };
+        if (peerKey(p) === 'give') ctx.confirm({ title: '确认送出积分', html: ctx.esc(peerWhat(p)) + '<div class="note note--blue" style="margin-top:10px">' + ctx.icon('shield') + '虚拟积分沙盒 · 无真实资金 · 单笔不超过 50 积分</div>', ok: '确认送出' }).then(function (y) { if (y) go(); });
+        else go();
+      },
       'a2a:publish': function (ctx, el) {
         var st = ctx.stateOf('tt'); if (!st.draft || !st.draft.res || !st.draft.res.ok) return;
         var t = st.draft.res.task; t.text = st.draft.text;
@@ -376,7 +456,9 @@
       el.disabled = true;
       hub().answer(id, v).then(function (r) { if (!r || !r.ok) ctx.toast((r && r.error) || '操作失败', 'error'); else if (a.decision === 'spend+meet' && v === 'yes') ctx.toast('已冻结，收到后再放款', 'ok'); });
     };
-    if (a.decision === 'spend+meet' && v === 'yes') {
+    if (a.rid && a.decision === 'spend' && v === 'yes') {
+      ctx.confirm({ title: '确认借出积分', html: ctx.esc(askText(a)) + '<div class="note note--blue" style="margin-top:10px">' + ctx.icon('shield') + '虚拟积分沙盒 · 无真实资金 · 单笔不超过 50 积分</div>', ok: '确认借出' }).then(function (y) { if (y) go(); });
+    } else if (a.decision === 'spend+meet' && v === 'yes') {
       ctx.confirm({ title: '确认并冻结积分', html: ctx.esc(a.question) + '<div class="note note--blue" style="margin-top:10px">' + ctx.icon('shield') + '虚拟积分沙盒 · 无真实资金</div>', ok: '确认冻结' }).then(function (y) { if (y) go(); });
     } else go();
   };
@@ -589,7 +671,7 @@
       var q = st.q.trim();
       var list = ths.filter(function (th) { var other = th.requester === mine ? th.provider : th.requester; return !q || (th.task.title + th.task.item + nm(other || '')).indexOf(q) >= 0; });
       if (st.seg !== 'diary') {
-        if (asks.length) html += '<div class="note note--amber aa-asknote">' + ctx.icon('bell') + '豚豚有 ' + asks.length + ' 件事等你决定<button class="btn btn--sm btn--primary" data-act="go" data-to="' + (asks[0] ? '/t/' + asks[0].tid : '/tt') + '">去处理</button></div>';
+        if (asks.length) html += '<div class="note note--amber aa-asknote">' + ctx.icon('bell') + '豚豚有 ' + asks.length + ' 件事等你决定<button class="btn btn--sm btn--primary" data-act="go" data-to="' + (asks[0] && !asks[0].rid ? '/t/' + asks[0].tid : '/tt') + '">去处理</button></div>';
         list.forEach(function (th) {
           var other = th.requester === mine ? th.provider : th.requester;
           var log = hub().visible(th).filter(function (m) { return m.type !== 'owner.reply'; }), last = log[log.length - 1];
@@ -601,7 +683,7 @@
             '<div class="inset row aa-mrow__order">' + kimg(ctx, th.task.kind) + '<b>' + ctx.esc(th.task.title) + ' · ' + A.statusOf(th).label + '</b>' + ctx.icon('chevRight', 'chev') + '</div></button>';
         });
         var led = hub().state.ledger.filter(function (e) { return e.from === mine || e.to === mine; }).slice(-1)[0];
-        html += '<button class="card row aa-note" data-act="go" data-to="/wallet">' + ctx.img('ic-bell', 0.86) + '<div><b>订单通知</b><div class="aa-mrow__last">' + (led ? ({ freeze: '冻结', release: '放款', refund: '退回' })[led.kind] + ' ' + fx(led.amount / 100) + ' 积分 · ' + ctx.esc(led.note) : '暂无积分变动') + '</div></div><div class="aa-mrow__meta">' + (led ? hhmm(led.at) : '') + ctx.icon('chevRight', 'chev') + '</div></button>';
+        html += '<button class="card row aa-note" data-act="go" data-to="/wallet">' + ctx.img('ic-bell', 0.86) + '<div><b>订单通知</b><div class="aa-mrow__last">' + (led ? ({ freeze: '冻结', release: '放款', refund: '退回', transfer: '同学间借送' })[led.kind] + ' ' + fx(led.amount / 100) + ' 积分 · ' + ctx.esc(led.note) : '暂无积分变动') + '</div></div><div class="aa-mrow__meta">' + (led ? hhmm(led.at) : '') + ctx.icon('chevRight', 'chev') + '</div></button>';
       }
       if (st.seg !== 'order') {
         var lastD = D[D.length - 1];
@@ -689,15 +771,17 @@
       var st = ctx.state; st.seg = st.seg || 'fit';
       var mine = me(), c = W.get(mine), r = rulesOf(ctx);
       var asks = openAsks().filter(function (a) { return a.decision === 'accept'; });
+      var pasks = openAsks().filter(function (a) { return !!a.rid; }); // 同学来借积分 / 约见面 / 问位置：要你本人决定
       var jobs = hub().threads().filter(function (th) { return th.provider === mine && ['negotiating', 'confirming', 'active', 'delivered'].indexOf(th.status) >= 0; });
       var filtered = hub().threads().filter(function (th) { var x = th.responses[mine]; return th.requester !== mine && x && x.code === 'rule'; });
       var html = '<div class="aa-worksub">把你的空闲时间变成帮忙</div>' +
         '<div class="card aa-workme"><div class="row" style="grid-template-columns:72px 1fr auto">' + ctx.av(mine, 66) + '<div><b>' + ctx.esc(c.name) + '</b><div style="margin-top:6px">' + (r.paused ? '<span class="badge badge--gray">暂停接单</span>' : '<span class="badge badge--green"><span class="dot"></span>可接单</span>') + '</div></div><span></span></div>' +
-        '<div class="btn-row" style="margin-top:10px"><div class="inset aa-wstat"><span>' + ctx.icon('clipboard') + '</span><div><div>进行中</div><b>' + jobs.length + '</b></div></div><div class="inset aa-wstat"><span>' + ctx.icon('checkCircle') + '</span><div><div>待我确认</div><b>' + asks.length + '</b></div></div></div>' +
+        '<div class="btn-row" style="margin-top:10px"><div class="inset aa-wstat"><span>' + ctx.icon('clipboard') + '</span><div><div>进行中</div><b>' + jobs.length + '</b></div></div><div class="inset aa-wstat"><span>' + ctx.icon('checkCircle') + '</span><div><div>待我确认</div><b>' + (asks.length + pasks.length) + '</b></div></div></div>' +
         '<div class="aa-rulesline">' + ctx.icon('filter', 'mini') + '只接 ' + ctx.esc(r.kinds.join('/')) + ' · 跑腿费 ≥ ' + r.minFee + ' 积分 · ' + r.maxDist + ' 米内</div>' +
         '<button class="btn btn--primary btn--block btn--lg" data-act="a2a:rules" style="margin-top:10px;border-radius:14px">' + ctx.icon('plusCircle') + '设置接单规则</button></div>' +
-        '<div class="seg seg--pill aa-wseg"><button class="' + (st.seg === 'fit' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="fit">适合我 ' + (asks.length + jobs.length || '') + '</button><button class="' + (st.seg === 'out' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="out">已筛掉 ' + (filtered.length || '') + '</button></div>';
+        '<div class="seg seg--pill aa-wseg"><button class="' + (st.seg === 'fit' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="fit">适合我 ' + (asks.length + jobs.length + pasks.length || '') + '</button><button class="' + (st.seg === 'out' ? 'on' : '') + '" data-act="a2a:wseg" data-seg="out">已筛掉 ' + (filtered.length || '') + '</button></div>';
       if (st.seg === 'fit') {
+        if (pasks.length) html += '<div class="aa-sub">' + ctx.icon('users') + '同学的豚豚来问你 · 它不能替你答应</div>' + pasks.map(function (a) { return askCard(ctx, a); }).join('');
         asks.forEach(function (a) {
           var th = hub().thread(a.tid), t = th.task;
           html += '<div class="card row aa-job"><span class="inset aa-job__ic">' + kimg(ctx, t.kind, false) + '</span><div><b>' + ctx.esc(t.title + '：' + t.item) + '</b><div class="aa-small">' + ctx.icon('clock', 'mini') + ctx.esc(t.deadlineText) + ' · ' + ctx.esc(place(t.pickup)) + '→' + ctx.esc(place(t.dropoff)) + '</div><div class="aa-small">跑腿费 ' + ctx.pts(t.fee, 17) + ' · 来自' + ctx.esc(nm(th.requester)) + '</div></div><button class="btn btn--outline btn--sm" data-act="a2a:askme" data-ask="' + a.id + '">问我接吗</button></div>';
@@ -705,7 +789,7 @@
         jobs.forEach(function (th) {
           html += '<button class="card row aa-job" data-act="go" data-to="/t/' + th.id + '"><span class="inset aa-job__ic">' + kimg(ctx, th.task.kind) + '</span><div><b>' + ctx.esc(th.task.title + '：' + th.task.item) + '</b><div class="aa-small muted">' + ctx.esc(hint(th)) + '</div></div>' + badge(th) + '</button>';
         });
-        if (!asks.length && !jobs.length) html += '<div class="aa-bubbleart">' + ctx.img('tt-peek') + '<b>暂时没有适合你的单</b><span class="muted aa-small">豚豚会先按你的规则筛选，再来问你</span></div>';
+        if (!asks.length && !jobs.length && !pasks.length) html += '<div class="aa-bubbleart">' + ctx.img('tt-peek') + '<b>暂时没有适合你的单</b><span class="muted aa-small">豚豚会先按你的规则筛选，再来问你</span></div>';
       } else {
         html += filtered.length ? filtered.map(function (th) { return '<div class="card row aa-job aa-job--out"><span class="inset aa-job__ic">' + kimg(ctx, th.task.kind) + '</span><div><b>' + ctx.esc(th.task.title + '：' + th.task.item) + '</b><div class="aa-small muted">' + ctx.icon('filter', 'mini') + ctx.esc(th.responses[me()].reason) + '</div></div><span class="badge badge--gray">已婉拒</span></div>'; }).join('')
           : '<div class="aa-bubbleart"><b>还没有被筛掉的单</b><span class="muted aa-small">不符合规则的邀约，豚豚会自动婉拒，不打扰你</span></div>';
@@ -796,7 +880,7 @@
       var html = '<div class="kpis"><div class="kpi"><div class="k">可用</div><div class="v">' + fx(hub().balance()) + '</div></div><div class="kpi"><div class="k">我冻结中</div><div class="v">' + fx(frozen / 100) + '</div></div><div class="kpi"><div class="k">初始</div><div class="v">' + fx(A.INIT_BALANCE / 100) + '</div></div></div>' +
         '<div class="note ' + (rec.ok ? 'note--green' : 'note--red') + '">' + ctx.icon(rec.ok ? 'checkCircle' : 'alert') + (rec.ok ? '全校账本已对平：' : '账本不平：') + Object.keys(s.bal).length + ' 位同学余额 ' + fx(rec.sum / 100) + ' + 担保中 ' + fx(rec.escrow / 100) + ' = ' + fx((rec.sum + rec.escrow) / 100) + '</div>' +
         '<div class="card aa-listcard"><h3 class="sec-title" style="padding:10px 0 4px">' + ctx.icon('ledger') + '我的积分流水</h3>' +
-        (mineL.length ? mineL.map(function (e) { var plus = e.to === mine; var th = s.threads[e.tid]; return '<button class="list__item" data-act="go" data-to="/t/' + e.tid + '">' + ctx.icon(e.kind === 'freeze' ? 'lock' : e.kind === 'refund' ? 'refund' : 'coins') + '<span>' + ({ freeze: '冻结', release: '放款', refund: '退回' })[e.kind] + ' · ' + ctx.esc(th ? th.task.title : e.tid) + '<small class="muted"> ' + hhmm(e.at) + '</small></span><span class="val" style="color:' + (plus ? 'var(--green)' : 'var(--ink)') + ';font-weight:700">' + (plus ? '+' : '−') + fx(e.amount / 100) + '</span></button>'; }).join('')
+        (mineL.length ? mineL.map(function (e) { var plus = e.to === mine; var th = s.threads[e.tid]; var peer = e.kind === 'transfer'; return '<button class="list__item" data-act="go" data-to="' + (peer ? '/tt' : '/t/' + e.tid) + '">' + ctx.icon(e.kind === 'freeze' ? 'lock' : e.kind === 'refund' ? 'refund' : 'coins') + '<span>' + ({ freeze: '冻结', release: '放款', refund: '退回', transfer: plus ? '收到' : '转出' })[e.kind] + ' · ' + ctx.esc(peer ? (plus ? nm(e.from) : nm(e.to)) + ' · ' + e.note : th ? th.task.title : e.tid) + '<small class="muted"> ' + hhmm(e.at) + '</small></span><span class="val" style="color:' + (plus ? 'var(--green)' : 'var(--ink)') + ';font-weight:700">' + (plus ? '+' : '−') + fx(e.amount / 100) + '</span></button>'; }).join('')
           : '<div class="empty">还没有积分变动</div>') + '</div>' +
         '<div class="hint">' + ctx.icon('shield') + '虚拟积分沙盒 · 无真实资金 · 不可充值提现</div>';
       return { title: '虚拟积分账本', back: '/me', tab: null, html: html };
