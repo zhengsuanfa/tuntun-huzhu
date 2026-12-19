@@ -12,8 +12,8 @@
   <!-- 标题 -->
   <text x="56" y="78" font-size="32" font-weight="800" fill="#18213D">订单状态流转图 · 豚豚互助 · 担保结算台（#13）</text>
   <text x="56" y="114" font-size="17" fill="#56607C">角色：委托人 = 下单的同学（例：小禾）· 跑腿人 = 接单的同学（例：阿川）· 人工复核员（管理员登录）· 系统（服务端到期结算）　|　虚拟积分沙盒 · 无真实资金 · 单位：积分</text>
-  <rect x="1236" y="52" width="320" height="40" rx="20" fill="#E7EEFF"/>
-  <text x="1396" y="78" font-size="16" font-weight="700" fill="#2456D6" text-anchor="middle">不变量：全校可用 + 担保台冻结 + 互助单担保 = 开户总额（真实账本）</text>
+  <rect x="976" y="52" width="580" height="40" rx="20" fill="#E7EEFF"/>
+  <text x="1266" y="78" font-size="16" font-weight="700" fill="#2456D6" text-anchor="middle">不变量：全校可用 + 担保台冻结 + 互助单担保 = 开户总额（真实账本）</text>
 
   <!-- 列说明 -->
   <text x="56" y="200" font-size="15" fill="#7A8A9C">主线：下单 → 接单 → 送达 → 确认 → 放款</text>
@@ -71,7 +71,8 @@
   <g>
     <rect x="40" y="260" width="150" height="90" rx="16" fill="#F2F5FC" stroke="#AEB8D2" stroke-width="2" stroke-dasharray="6 5"/>
     <text x="115" y="298" font-size="20" font-weight="800" fill="#18213D" text-anchor="middle">无订单</text>
-    <text x="115" y="324" font-size="13" fill="#56607C" text-anchor="middle">开户 每位同学 100（平台真实账本）</text>
+    <text x="115" y="319" font-size="13" fill="#56607C" text-anchor="middle">开户 每位同学 100</text>
+    <text x="115" y="338" font-size="13" fill="#56607C" text-anchor="middle">（平台真实账本）</text>
   </g>
   <g>
     <rect x="340" y="260" width="190" height="90" rx="16" fill="#E7EEFF" stroke="#2F6BF0" stroke-width="2.5"/>
