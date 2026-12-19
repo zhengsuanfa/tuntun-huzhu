@@ -2,6 +2,7 @@
 // 按分句配音排时间轴，最后交给 compose.swift 合成 MP4。舞台和幻灯片走同源的虚拟地址 /__video/*，不改动作品本身。
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -75,7 +76,43 @@ function ensureCompose(workDir) {
   return bin;
 }
 
-export async function openStudio({ base, workDir, tts, slides = {}, headless = true, unframe = [] }) {
+// 录制位：整台电脑同时最多 VIDEO_SLOTS（默认 2）个录制在跑，跨项目、跨会话共用；进程退出（含崩溃）自动让位
+const SLOT_DIR = path.join(os.tmpdir(), 'video-record-slots');
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+export async function acquireSlot(label) {
+  const slots = Math.max(1, Number(process.env.VIDEO_SLOTS) || 2);
+  fs.mkdirSync(SLOT_DIR, { recursive: true });
+  const t0 = Date.now();
+  let told = false;
+  for (;;) {
+    for (let i = 1; i <= slots; i++) {
+      const d = path.join(SLOT_DIR, 'slot-' + i);
+      try {
+        fs.mkdirSync(d);
+        fs.writeFileSync(path.join(d, 'owner.json'), JSON.stringify({ pid: process.pid, label, at: new Date().toISOString() }));
+        const release = () => fs.rmSync(d, { recursive: true, force: true });
+        process.once('exit', release);
+        return release;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        let o = null;
+        try { o = JSON.parse(fs.readFileSync(path.join(d, 'owner.json'), 'utf8')); } catch {}
+        const stale = o ? !pidAlive(o.pid) : Date.now() - fs.statSync(d).mtimeMs > 60_000;
+        if (stale) { fs.rmSync(d, { recursive: true, force: true }); i--; }
+      }
+    }
+    if (!told) {
+      const who = fs.readdirSync(SLOT_DIR).map((n) => { try { return JSON.parse(fs.readFileSync(path.join(SLOT_DIR, n, 'owner.json'), 'utf8')).label; } catch { return n; } });
+      console.log(`录制位已满（同时最多 ${slots} 个：${who.join('、')}），排队等待…`);
+      told = true;
+    }
+    if (Date.now() - t0 > 4 * 3600_000) throw new Error('排队等录制位超过 4 小时，放弃');
+    await sleep(4000);
+  }
+}
+
+export async function openStudio({ base, workDir, tts, slides = {}, headless = true, unframe = [], label = path.basename(workDir) }) {
+  const releaseSlot = await acquireSlot(label);
   const frameDir = path.join(workDir, 'frames');
   fs.rmSync(frameDir, { recursive: true, force: true });
   fs.mkdirSync(frameDir, { recursive: true });
@@ -234,7 +271,7 @@ export async function openStudio({ base, workDir, tts, slides = {}, headless = t
       execFileSync(ensureCompose(workDir), [jobFile], { stdio: 'inherit' });
       return { out, t0, cues: cues.map((c) => ({ t: c.t - t0, dur: c.dur, text: c.text })) };
     },
-    async close() { await browser.close().catch(() => {}); }
+    async close() { await browser.close().catch(() => {}); releaseSlot(); }
   };
   return api;
 }
